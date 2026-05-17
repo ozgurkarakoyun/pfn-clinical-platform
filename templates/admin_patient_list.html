@@ -43,6 +43,11 @@
       <option value="A-PFN">A-PFN</option>
       <option value="PROFIN">PROFIN</option>
     </select>
+    <select id="correctionFilter" style="padding:8px 12px;border:1px solid #cbd5e1;border-radius:6px">
+      <option value="">Tum vakalar (duzeltme)</option>
+      <option value="corrected">Sadece duzeltilmis</option>
+      <option value="not_corrected">Sadece duzeltilmemis</option>
+    </select>
   </div>
   
   <div id="patientList"><div class="spinner"></div></div>
@@ -56,6 +61,7 @@ async function loadPatients() {
   const sex = document.getElementById('sexFilter').value;
   const outcome = document.getElementById('outcomeFilter').value;
   const nail_brand = document.getElementById('nailFilter').value;
+  const correctionMode = document.getElementById('correctionFilter').value;
   
   const params = new URLSearchParams();
   if (side) params.set('side', side);
@@ -75,8 +81,16 @@ async function loadPatients() {
       return;
     }
     
-    if (!data.patients.length) {
-      container.innerHTML = '<div style="text-align:center;padding:40px;color:#94a3b8"><div style="font-size:48px;opacity:0.4">📋</div><h3>Henuz hasta kaydi yok</h3><p style="margin-top:10px">Yeni hasta eklemek icin "+ Yeni Hasta" butonuna basin</p></div>';
+    // Duzeltme filtresi (client-side)
+    let filteredPatients = data.patients;
+    if (correctionMode === 'corrected') {
+      filteredPatients = data.patients.filter(p => p.has_corrections);
+    } else if (correctionMode === 'not_corrected') {
+      filteredPatients = data.patients.filter(p => !p.has_corrections);
+    }
+    
+    if (!filteredPatients.length) {
+      container.innerHTML = '<div style="text-align:center;padding:40px;color:#94a3b8"><div style="font-size:48px;opacity:0.4">📋</div><h3>Filtreye uygun hasta bulunamadi</h3></div>';
       return;
     }
     
@@ -92,6 +106,7 @@ async function loadPatients() {
             <th>Preop</th>
             <th>Post AP</th>
             <th>Post LAT</th>
+            <th>Duz.</th>
             <th>Sonuc</th>
             <th>Doktor</th>
             <th>Tarih</th>
@@ -101,12 +116,24 @@ async function loadPatients() {
         <tbody>
     `;
     
-    for (const p of data.patients) {
+    for (const p of filteredPatients) {
       const date = new Date(p.created_at).toLocaleDateString('tr-TR');
       const outcomeBadge = `<span class="badge badge-outcome-${p.outcome || 'pending'}">${getOutcomeLabel(p.outcome)}</span>`;
       const preopBadge = p.has_preop ? '✓' : '-';
       const apBadge = p.has_postop_ap ? '✓' : '-';
       const latBadge = p.has_postop_lat ? '✓' : '-';
+      
+      // Duzeltme isareti: hangi tip (AO, keypoint, ikisi)?
+      let corrBadge = '';
+      if (p.has_corrections) {
+        const parts = [];
+        if (p.preop_corrected) parts.push('AO');
+        if (p.postop_corrected) parts.push('KP');
+        const title = `Duzeltme yapilmis: ${parts.join(' + ')}`;
+        corrBadge = `<span class="badge" style="background:#fef3c7;color:#92400e" title="${title}">✏️ ${parts.join('+')}</span>`;
+      } else {
+        corrBadge = '<span style="color:#cbd5e1">-</span>';
+      }
       
       html += `
         <tr style="cursor:pointer" onclick="window.location='/patient/${p.id}'">
@@ -118,6 +145,7 @@ async function loadPatients() {
           <td style="text-align:center">${preopBadge}</td>
           <td style="text-align:center">${apBadge}</td>
           <td style="text-align:center">${latBadge}</td>
+          <td style="text-align:center">${corrBadge}</td>
           <td>${outcomeBadge}</td>
           <td style="font-size:12px">${p.created_by || '-'}</td>
           <td style="font-size:12px">${date}</td>
@@ -126,7 +154,11 @@ async function loadPatients() {
       `;
     }
     html += '</tbody></table>';
-    html += `<div style="margin-top:14px;color:#64748b;font-size:13px">Toplam ${data.pagination.total} hasta</div>`;
+    const correctedCount = data.patients.filter(p => p.has_corrections).length;
+    const filterMsg = correctionMode 
+      ? ` (filtre: ${filteredPatients.length} / ${data.patients.length})`
+      : '';
+    html += `<div style="margin-top:14px;color:#64748b;font-size:13px">Toplam ${data.pagination.total} hasta${filterMsg} &middot; Duzeltilmis: <strong>${correctedCount}</strong></div>`;
     
     container.innerHTML = html;
   } catch (e) {
@@ -140,7 +172,7 @@ function getOutcomeLabel(o) {
   return 'BELIRSIZ';
 }
 
-['sideFilter', 'sexFilter', 'outcomeFilter', 'nailFilter'].forEach(id => {
+['sideFilter', 'sexFilter', 'outcomeFilter', 'nailFilter', 'correctionFilter'].forEach(id => {
   document.getElementById(id).addEventListener('change', loadPatients);
 });
 

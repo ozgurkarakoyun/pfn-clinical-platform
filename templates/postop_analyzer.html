@@ -273,10 +273,10 @@
       <div id="riskBody"></div>
     </div>
     
-    <!-- DICOM Info -->
-    <div class="panel-card" id="dicomCard" style="display:none">
-      <h4>DICOM Bilgisi</h4>
-      <div id="dicomBody"></div>
+  <!-- Vaka navigasyonu (postop analyzer) -->
+  <div class="card" style="margin-top:14px" id="postopNavCard">
+    <div id="postopNavContainer">
+      <div style="text-align:center;color:#94a3b8;font-size:13px;padding:8px">Vakalar yukleniyor...</div>
     </div>
   </div>
 </div>
@@ -1240,7 +1240,85 @@ function showDicom() {
 }
 
 
+// =============== VAKA NAVIGASYONU ===============
+const POSTOP_AUTO_NEXT_KEY = 'pfn_auto_next_after_save';
+
+async function loadPostopNeighbors() {
+  const container = document.getElementById('postopNavContainer');
+  if (!container) return;
+  
+  try {
+    const res = await fetch(`/api/patients/${PATIENT_ID}/neighbors`);
+    const data = await res.json();
+    if (!data.success) {
+      container.innerHTML = '';
+      return;
+    }
+    
+    const prev = data.prev_id;
+    const next = data.next_id;
+    const autoNext = localStorage.getItem(POSTOP_AUTO_NEXT_KEY) === '1';
+    
+    const prevMark = data.prev_corrected ? ' ✏️' : '';
+    const nextMark = data.next_corrected ? ' ✏️' : '';
+    
+    const prevBtn = prev
+      ? `<a href="/patient/${prev}" class="btn btn-secondary" style="min-width:170px" title="${data.prev_corrected ? 'Bu vaka onceden duzeltildi' : ''}">← Onceki Vakaya (#${prev})${prevMark}</a>`
+      : `<button class="btn btn-secondary" disabled style="min-width:170px;opacity:0.45;cursor:not-allowed">← Ilk vaka</button>`;
+    
+    const nextBtn = next
+      ? `<a href="/patient/${next}" class="btn btn-primary" style="min-width:170px" title="${data.next_corrected ? 'Bu vaka onceden duzeltildi' : ''}">Sonraki Vakaya (#${next})${nextMark} →</a>`
+      : `<button class="btn btn-primary" disabled style="min-width:170px;opacity:0.45;cursor:not-allowed">Son vaka →</button>`;
+    
+    // Onayla butonu: kayit zaten otomatik yapildi (her keypoint surukleyince),
+    // bu buton sadece "tamamladim, sonrakine gec" anlamina geliyor.
+    const confirmBtn = next
+      ? `<button class="btn btn-success" style="min-width:220px;font-size:14px" onclick="confirmAndGoNext()">✓ Tamam, Sonraki Vakaya Gec</button>`
+      : `<button class="btn btn-success" style="min-width:220px;font-size:14px" onclick="window.location='/patient/${PATIENT_ID}'">✓ Tamam, Hasta Detayina Don</button>`;
+    
+    container.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+        ${prevBtn}
+        <div style="text-align:center;color:#475569;font-size:13px;flex:1;min-width:140px">
+          <div style="font-weight:700;color:#1e40af;font-size:16px">Vaka ${data.position} / ${data.total} - ${VIEW_TYPE} Analiz</div>
+          <div style="font-size:11px;color:#94a3b8;margin-top:2px">Keypoint suruklemeleri otomatik kaydedilir</div>
+        </div>
+        ${nextBtn}
+      </div>
+      <div style="text-align:center;padding-top:10px;border-top:1px solid #e2e8f0">
+        ${confirmBtn}
+      </div>
+    `;
+  } catch (e) {
+    container.innerHTML = '';
+  }
+}
+
+function confirmAndGoNext() {
+  // Recalculate'in pending olmadigindan emin olmak icin kucuk bir bekleme
+  const next = (typeof _postopNextId !== 'undefined' ? _postopNextId : null);
+  
+  fetch(`/api/patients/${PATIENT_ID}/neighbors`)
+    .then(r => r.json())
+    .then(d => {
+      if (d.success && d.next_id) {
+        // Kullaniciya gorsel geri bildirim
+        const banner = document.createElement('div');
+        banner.style.cssText = 'position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#10b981;color:white;padding:12px 24px;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,0.15);z-index:9999;font-weight:600;font-size:14px';
+        banner.textContent = `✓ Onaylandi - Sonraki vakaya geciliyor (#${d.next_id})...`;
+        document.body.appendChild(banner);
+        setTimeout(() => {
+          window.location = `/patient/${d.next_id}`;
+        }, 500);
+      } else {
+        window.location = `/patient/${PATIENT_ID}`;
+      }
+    })
+    .catch(() => window.location = `/patient/${PATIENT_ID}`);
+}
+
 // Start
 init();
+loadPostopNeighbors();
 </script>
 {% endblock %}

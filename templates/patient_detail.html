@@ -148,7 +148,7 @@ function renderPatient() {
     <div class="patient-header">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px">
         <div>
-          <h2 style="color:#1e3a8a">Hasta #${p.id}</h2>
+          <h2 style="color:#1e3a8a">Hasta #${p.id} ${renderCorrectionBadge(p)}</h2>
           <div class="patient-info">
             <div class="info-item"><strong>Yas:</strong> ${p.age}</div>
             <div class="info-item"><strong>Cinsiyet:</strong> ${sexTxt}</div>
@@ -220,6 +220,15 @@ function getOutcomeLabel(o) {
   if (o === 'union') return 'KAYNAMA';
   if (o === 'failure') return 'FAILURE';
   return 'BELIRSIZ';
+}
+
+function renderCorrectionBadge(p) {
+  if (!p.has_corrections) return '';
+  const parts = [];
+  if (p.preop_corrected) parts.push('AO');
+  if (p.postop_corrected) parts.push('Keypoint');
+  const title = `Bu vakada onceden duzeltme yapildi: ${parts.join(' + ')}`;
+  return `<span style="display:inline-block;margin-left:10px;padding:3px 10px;background:#fef3c7;color:#92400e;border-radius:12px;font-size:12px;font-weight:600;vertical-align:middle" title="${title}">✏️ Duzeltildi (${parts.join(' + ')})</span>`;
 }
 
 function renderPreopSlot() {
@@ -454,7 +463,7 @@ async function saveOutcome() {
       body: JSON.stringify({outcome}),
     });
     if ((await res.json()).success) {
-      loadPatient();
+      if (!maybeAutoNext()) loadPatient();
     }
   } catch (e) {
     alert('Hata: ' + e.message);
@@ -556,7 +565,9 @@ async function savePreopCorrection() {
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({manual_class: cls || null}),
     });
-    if ((await res.json()).success) loadPatient();
+    if ((await res.json()).success) {
+      if (!maybeAutoNext()) loadPatient();
+    }
   } catch (e) {
     alert('Hata: ' + e.message);
   }
@@ -580,7 +591,7 @@ async function saveManualOnlyAO() {
     });
     const data = await res.json();
     if (data.success) {
-      loadPatient();
+      if (!maybeAutoNext()) loadPatient();
     } else {
       status.innerHTML = `<div class="alert alert-error">${data.error}</div>`;
     }
@@ -753,6 +764,17 @@ async function deletePatient() {
 
 // === Vaka navigasyonu (Onceki / Sonraki) ===
 let _navKeyHandler = null;
+let _neighborData = null;  // global - saveXxx fonksiyonlari icin
+
+// LocalStorage key (kullanici tercihini hatirla)
+const AUTO_NEXT_KEY = 'pfn_auto_next_after_save';
+
+function getAutoNext() {
+  return localStorage.getItem(AUTO_NEXT_KEY) === '1';
+}
+function setAutoNext(val) {
+  localStorage.setItem(AUTO_NEXT_KEY, val ? '1' : '0');
+}
 
 async function loadNeighbors() {
   const container = document.getElementById('navContainer');
@@ -766,25 +788,49 @@ async function loadNeighbors() {
       return;
     }
     
+    _neighborData = data;
     const prev = data.prev_id;
     const next = data.next_id;
+    const autoNext = getAutoNext();
+    
+    // Komsu vakalarda duzeltme isareti
+    const prevMark = data.prev_corrected ? ' ✏️' : '';
+    const nextMark = data.next_corrected ? ' ✏️' : '';
     
     const prevBtn = prev
-      ? `<a href="/patient/${prev}" class="btn btn-secondary" style="min-width:170px">← Onceki Vaka (#${prev})</a>`
+      ? `<a href="/patient/${prev}" class="btn btn-secondary" style="min-width:170px" title="${data.prev_corrected ? 'Bu vaka onceden duzeltildi' : ''}">← Onceki Vaka (#${prev})${prevMark}</a>`
       : `<button class="btn btn-secondary" disabled style="min-width:170px;opacity:0.45;cursor:not-allowed">← Ilk vaka</button>`;
     
     const nextBtn = next
-      ? `<a href="/patient/${next}" class="btn btn-primary" style="min-width:170px">Sonraki Vaka (#${next}) →</a>`
+      ? `<a href="/patient/${next}" class="btn btn-primary" style="min-width:170px" title="${data.next_corrected ? 'Bu vaka onceden duzeltildi' : ''}">Sonraki Vaka (#${next})${nextMark} →</a>`
       : `<button class="btn btn-primary" disabled style="min-width:170px;opacity:0.45;cursor:not-allowed">Son vaka →</button>`;
     
     container.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px">
         ${prevBtn}
         <div style="text-align:center;color:#475569;font-size:13px;flex:1;min-width:140px">
           <div style="font-weight:700;color:#1e40af;font-size:16px">Vaka ${data.position} / ${data.total}</div>
           <div style="font-size:11px;color:#94a3b8;margin-top:2px">← ve → ok tuslari ile gezinebilirsiniz</div>
         </div>
         ${nextBtn}
+      </div>
+      
+      <!-- Vaka numarasi ile git + Auto-next -->
+      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding-top:12px;border-top:1px solid #e2e8f0">
+        <div style="display:flex;gap:6px;align-items:center">
+          <label style="font-size:13px;color:#475569">Vaka no:</label>
+          <input type="number" id="jumpToInput" min="1" placeholder="ornek 47" 
+                 style="width:90px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px"
+                 onkeydown="if(event.key==='Enter'){jumpToCase();return false;}">
+          <button class="btn btn-primary" style="padding:6px 14px;font-size:13px" onclick="jumpToCase()">Git</button>
+          <span id="jumpStatus" style="font-size:12px;color:#ef4444"></span>
+        </div>
+        
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-left:auto;font-size:13px;color:#475569;user-select:none">
+          <input type="checkbox" id="autoNextCheckbox" ${autoNext ? 'checked' : ''} 
+                 onchange="setAutoNext(this.checked)" style="cursor:pointer">
+          <span>Duzeltme sonrasi otomatik sonraki vakaya gec</span>
+        </label>
       </div>
     `;
     
@@ -793,10 +839,8 @@ async function loadNeighbors() {
       document.removeEventListener('keydown', _navKeyHandler);
     }
     _navKeyHandler = (e) => {
-      // Bir input/textarea/select icindeyken kisayollari devre disi birak
       const tag = (e.target.tagName || '').toLowerCase();
       if (['input', 'textarea', 'select'].includes(tag)) return;
-      // Modifier tusu basili ise pas gec
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       
       if (e.key === 'ArrowLeft' && prev) {
@@ -809,6 +853,62 @@ async function loadNeighbors() {
   } catch (e) {
     container.innerHTML = '';
   }
+}
+
+// Vaka numarasi yazip git
+async function jumpToCase() {
+  const input = document.getElementById('jumpToInput');
+  const status = document.getElementById('jumpStatus');
+  if (!input) return;
+  
+  const target = parseInt(input.value);
+  if (!target || target < 1) {
+    status.textContent = 'Gecerli bir vaka no yazin';
+    return;
+  }
+  if (target === PATIENT_ID) {
+    status.textContent = 'Zaten bu vakadasiniz';
+    return;
+  }
+  
+  status.textContent = '...';
+  status.style.color = '#64748b';
+  
+  try {
+    const res = await fetch(`/api/patients/jump/${target}`);
+    const data = await res.json();
+    
+    if (!data.success || !data.exists) {
+      status.style.color = '#ef4444';
+      status.textContent = `Vaka #${target} bulunamadi`;
+      return;
+    }
+    if (!data.accessible) {
+      status.style.color = '#ef4444';
+      status.textContent = `Vaka #${target} icin erisim yetkiniz yok`;
+      return;
+    }
+    
+    window.location = `/patient/${target}`;
+  } catch (e) {
+    status.style.color = '#ef4444';
+    status.textContent = 'Baglanti hatasi';
+  }
+}
+
+// Save sonrasi otomatik sonraki vakaya gecis (auto-next toggle aciksa)
+function maybeAutoNext() {
+  if (!getAutoNext()) return false;
+  if (!_neighborData || !_neighborData.next_id) return false;
+  // Kullaniciya kisa bir gorsel geribildirim
+  const banner = document.createElement('div');
+  banner.style.cssText = 'position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#10b981;color:white;padding:12px 24px;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,0.15);z-index:9999;font-weight:600;font-size:14px';
+  banner.textContent = `✓ Kaydedildi - Sonraki vakaya geciliyor (#${_neighborData.next_id})...`;
+  document.body.appendChild(banner);
+  setTimeout(() => {
+    window.location = `/patient/${_neighborData.next_id}`;
+  }, 600);
+  return true;
 }
 
 loadPatient();
