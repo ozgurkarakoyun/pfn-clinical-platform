@@ -122,6 +122,7 @@ async function loadPatient() {
     patientData = data.patient;
     renderPatient();
     loadCombined();
+    loadNeighbors();
   } catch (e) {
     document.getElementById('patientContainer').innerHTML = 
       `<div class="alert alert-error">Hata: ${e.message}</div>`;
@@ -202,6 +203,15 @@ function renderPatient() {
     <div class="card" id="combinedCard">
       <h3 class="section-title">Toplam TAD (Baumgaertner)</h3>
       <div id="combinedResults"><div class="spinner"></div></div>
+    </div>
+    
+    <!-- Vaka navigasyonu (onceki / sonraki) -->
+    <div class="card" id="navCard">
+      <div id="navContainer">
+        <div style="text-align:center;color:#94a3b8;font-size:13px;padding:8px">
+          Vakalar yukleniyor...
+        </div>
+      </div>
     </div>
   `;
 }
@@ -738,6 +748,66 @@ async function deletePatient() {
     }
   } catch (e) {
     alert(`Hata: ${e.message}`);
+  }
+}
+
+// === Vaka navigasyonu (Onceki / Sonraki) ===
+let _navKeyHandler = null;
+
+async function loadNeighbors() {
+  const container = document.getElementById('navContainer');
+  if (!container) return;
+  
+  try {
+    const res = await fetch(`/api/patients/${PATIENT_ID}/neighbors`);
+    const data = await res.json();
+    if (!data.success) {
+      container.innerHTML = '';
+      return;
+    }
+    
+    const prev = data.prev_id;
+    const next = data.next_id;
+    
+    const prevBtn = prev
+      ? `<a href="/patient/${prev}" class="btn btn-secondary" style="min-width:170px">← Onceki Vaka (#${prev})</a>`
+      : `<button class="btn btn-secondary" disabled style="min-width:170px;opacity:0.45;cursor:not-allowed">← Ilk vaka</button>`;
+    
+    const nextBtn = next
+      ? `<a href="/patient/${next}" class="btn btn-primary" style="min-width:170px">Sonraki Vaka (#${next}) →</a>`
+      : `<button class="btn btn-primary" disabled style="min-width:170px;opacity:0.45;cursor:not-allowed">Son vaka →</button>`;
+    
+    container.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        ${prevBtn}
+        <div style="text-align:center;color:#475569;font-size:13px;flex:1;min-width:140px">
+          <div style="font-weight:700;color:#1e40af;font-size:16px">Vaka ${data.position} / ${data.total}</div>
+          <div style="font-size:11px;color:#94a3b8;margin-top:2px">← ve → ok tuslari ile gezinebilirsiniz</div>
+        </div>
+        ${nextBtn}
+      </div>
+    `;
+    
+    // Klavye kisayolu (sol / sag ok tuslari)
+    if (_navKeyHandler) {
+      document.removeEventListener('keydown', _navKeyHandler);
+    }
+    _navKeyHandler = (e) => {
+      // Bir input/textarea/select icindeyken kisayollari devre disi birak
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (['input', 'textarea', 'select'].includes(tag)) return;
+      // Modifier tusu basili ise pas gec
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      
+      if (e.key === 'ArrowLeft' && prev) {
+        window.location = `/patient/${prev}`;
+      } else if (e.key === 'ArrowRight' && next) {
+        window.location = `/patient/${next}`;
+      }
+    };
+    document.addEventListener('keydown', _navKeyHandler);
+  } catch (e) {
+    container.innerHTML = '';
   }
 }
 
