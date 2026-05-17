@@ -225,13 +225,27 @@ def get_patient(patient_id):
 @patients_bp.route('/<int:patient_id>/neighbors', methods=['GET'])
 def patient_neighbors(patient_id):
     """
-    Onceki/sonraki hasta ID'leri (ID artan sirada).
+    Onceki/sonraki hasta ID'leri (ID artan sirada) + duzeltme durumlari.
     Admin: tum hastalar arasinda; Doktor: sadece kendi olusturdugu hastalar arasinda.
-    Doner: {prev_id, next_id, position, total}
+    Doner: {prev_id, next_id, position, total, current_corrected, prev_corrected, next_corrected}
     """
     auth = require_doctor_or_admin()
     if auth:
         return auth
+    
+    def _is_corrected(pid):
+        """Bir hastanin duzeltilip duzeltilmedigini hizli sorgula."""
+        if pid is None:
+            return False
+        from models import PreopAnalysis, PostopAnalysis
+        preop_c = PreopAnalysis.query.filter_by(
+            patient_id=pid, manual_corrected=True
+        ).first() is not None
+        if preop_c:
+            return True
+        return PostopAnalysis.query.filter_by(
+            patient_id=pid, keypoints_manual_corrected=True
+        ).first() is not None
     
     try:
         if session.get('role') == 'doctor':
@@ -239,29 +253,55 @@ def patient_neighbors(patient_id):
             if patient_id not in created:
                 return jsonify({'error': 'Bu hastaya erisim yetkiniz yok'}), 403
             idx = created.index(patient_id)
-            return jsonify({
-                'success': True,
-                'prev_id': created[idx - 1] if idx > 0 else None,
-                'next_id': created[idx + 1] if idx < len(created) - 1 else None,
-                'position': idx + 1,
-                'total': len(created),
-            })
-        
-        # Admin: ID artan sirada tum hastalar
-        total = Patient.query.count()
-        # Pozisyon = mevcut ID'den kucuk veya esit hasta sayisi
-        position = Patient.query.filter(Patient.id <= patient_id).count()
-        
-        prev_p = Patient.query.filter(Patient.id < patient_id).order_by(Patient.id.desc()).first()
-        next_p = Patient.query.filter(Patient.id > patient_id).order_by(Patient.id.asc()).first()
+            prev_id = created[idx - 1] if idx > 0 else None
+            next_id = created[idx + 1] if idx < len(created) - 1 else None
+            position = idx + 1
+            total = len(created)
+        else:
+            total = Patient.query.count()
+            position = Patient.query.filter(Patient.id <= patient_id).count()
+            prev_p = Patient.query.filter(Patient.id < patient_id).order_by(Patient.id.desc()).first()
+            next_p = Patient.query.filter(Patient.id > patient_id).order_by(Patient.id.asc()).first()
+            prev_id = prev_p.id if prev_p else None
+            next_id = next_p.id if next_p else None
         
         return jsonify({
             'success': True,
-            'prev_id': prev_p.id if prev_p else None,
-            'next_id': next_p.id if next_p else None,
+            'prev_id': prev_id,
+            'next_id': next_id,
             'position': position,
             'total': total,
+            'current_corrected': _is_corrected(patient_id),
+            'prev_corrected': _is_corrected(prev_id),
+            'next_corrected': _is_corrected(next_id),
         })
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@patients_bp.route('/jump/<int:patient_id>', methods=['GET'])
+def patient_jump(patient_id):
+    """
+    Vaka numarasi yazip git: ID'nin gecerli olup olmadigini kontrol et.
+    Doktor: sadece kendi olusturdugu hastalara.
+    Doner: {exists: bool, accessible: bool}
+    """
+    auth = require_doctor_or_admin()
+    if auth:
+        return auth
+    
+    try:
+        patient = Patient.query.get(patient_id)
+        if not patient:
+            return jsonify({'success': True, 'exists': False, 'accessible': False})
+        
+        if session.get('role') == 'doctor':
+            created = session.get('created_patients', [])
+            if patient_id not in created:
+                return jsonify({'success': True, 'exists': True, 'accessible': False})
+        
+        return jsonify({'success': True, 'exists': True, 'accessible': True})
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -489,11 +529,12 @@ def export_xlsx():
         
         headers = [
             'Hasta ID', 'Yas', 'Cinsiyet', 'Taraf', 'Civi Markasi', 'Sonuc',
-            'AO Sinif (Preop)', 'AO Confidence',
+            'AO Sinif (Preop)', 'AO Confidence', 'AO Manuel Duz.',
             'TAD-AP (mm)', 'TAD Frogleg/LAT (mm)', 'TAD Toplam (Baumgaertner, mm)',
             'NSA (derece)', 'Cleveland (AP)', 'Cleveland (Frogleg/LAT)',
             'Parker AP Oran', 'Parker ML Oran',
             'Risk Skoru', 'Risk Kategori',
+            'Keypoint Duz.',
             'Olusturan Doktor', 'Olusturma Tarihi'
         ]
         
@@ -544,6 +585,14 @@ def export_xlsx():
             tad_lat = lat.tad_lat_mm if lat else None
             tad_total = (tad_ap + tad_lat) if (tad_ap is not None and tad_lat is not None) else None
             
+            # Duzeltme isaretleri
+            preop_corrected_flag = 'Evet' if (preop and preop.manual_corrected) else ''
+            kp_corrected_flag = ''
+            if ap and ap.keypoints_manual_corrected:
+                kp_corrected_flag = 'AP'
+            if lat and lat.keypoints_manual_corrected:
+                kp_corrected_flag = (kp_corrected_flag + (', ' if kp_corrected_flag else '') + 'LAT')
+            
             row = [
                 p.id,
                 p.age,
@@ -553,6 +602,7 @@ def export_xlsx():
                 outcome_map.get(p.outcome or 'pending', p.outcome or 'pending'),
                 (preop.final_class if preop else ''),
                 _safe_round(preop.ai_confidence, 3) if preop else '',
+                preop_corrected_flag,
                 _safe_round(tad_ap, 2),
                 _safe_round(tad_lat, 2),
                 _safe_round(tad_total, 2),
@@ -563,6 +613,7 @@ def export_xlsx():
                 _safe_round(ap.parker_ml_ratio, 3) if ap else '',
                 (ap.risk_score if ap else ''),
                 (ap.risk_category if ap else ''),
+                kp_corrected_flag,
                 p.created_by or '',
                 p.created_at.strftime('%Y-%m-%d') if p.created_at else '',
             ]
@@ -595,8 +646,8 @@ def export_xlsx():
                 stat_data['Parker ML'].append(ap.parker_ml_ratio)
                 stat_by_outcome[outc]['Parker ML'].append(ap.parker_ml_ratio)
         
-        # Kolon genislikleri (Hasta Verileri sayfasi)
-        col_widths = [9, 6, 9, 7, 14, 18, 13, 11, 12, 18, 22, 11, 14, 18, 12, 12, 10, 13, 16, 14]
+        # Kolon genislikleri (Hasta Verileri sayfasi) - 22 kolon
+        col_widths = [9, 6, 9, 7, 14, 18, 13, 11, 12, 12, 18, 22, 11, 14, 18, 12, 12, 10, 13, 13, 16, 14]
         for i, w in enumerate(col_widths, 1):
             ws1.column_dimensions[get_column_letter(i)].width = w
         
