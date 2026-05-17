@@ -49,12 +49,19 @@ class Patient(db.Model):
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }
         if detailed:
+            # Düzeltme isareti: preop AO veya postop keypoint manuel düzeltilmis mi?
+            preop_corrected = bool(self.preop_analysis and self.preop_analysis.manual_corrected)
+            postop_corrected = self.postop_analyses.filter_by(keypoints_manual_corrected=True).count() > 0
+            
             data.update({
                 'outcome_notes': self.outcome_notes,
                 'has_preop': self.preop_analysis is not None,
                 'postop_count': self.postop_analyses.count(),
                 'has_postop_ap': self.postop_analyses.filter_by(view_type='AP').count() > 0,
                 'has_postop_lat': self.postop_analyses.filter_by(view_type='LAT').count() > 0,
+                'has_corrections': preop_corrected or postop_corrected,
+                'preop_corrected': preop_corrected,
+                'postop_corrected': postop_corrected,
             })
         return data
 
