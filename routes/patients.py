@@ -222,6 +222,51 @@ def get_patient(patient_id):
         return jsonify({'error': str(e)}), 500
 
 
+@patients_bp.route('/<int:patient_id>/neighbors', methods=['GET'])
+def patient_neighbors(patient_id):
+    """
+    Onceki/sonraki hasta ID'leri (ID artan sirada).
+    Admin: tum hastalar arasinda; Doktor: sadece kendi olusturdugu hastalar arasinda.
+    Doner: {prev_id, next_id, position, total}
+    """
+    auth = require_doctor_or_admin()
+    if auth:
+        return auth
+    
+    try:
+        if session.get('role') == 'doctor':
+            created = sorted(session.get('created_patients', []))
+            if patient_id not in created:
+                return jsonify({'error': 'Bu hastaya erisim yetkiniz yok'}), 403
+            idx = created.index(patient_id)
+            return jsonify({
+                'success': True,
+                'prev_id': created[idx - 1] if idx > 0 else None,
+                'next_id': created[idx + 1] if idx < len(created) - 1 else None,
+                'position': idx + 1,
+                'total': len(created),
+            })
+        
+        # Admin: ID artan sirada tum hastalar
+        total = Patient.query.count()
+        # Pozisyon = mevcut ID'den kucuk veya esit hasta sayisi
+        position = Patient.query.filter(Patient.id <= patient_id).count()
+        
+        prev_p = Patient.query.filter(Patient.id < patient_id).order_by(Patient.id.desc()).first()
+        next_p = Patient.query.filter(Patient.id > patient_id).order_by(Patient.id.asc()).first()
+        
+        return jsonify({
+            'success': True,
+            'prev_id': prev_p.id if prev_p else None,
+            'next_id': next_p.id if next_p else None,
+            'position': position,
+            'total': total,
+        })
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @patients_bp.route('/<int:patient_id>', methods=['PUT'])
 def update_patient(patient_id):
     """
@@ -399,4 +444,340 @@ def export_csv():
         )
         
     except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@patients_bp.route('/export-xlsx', methods=['GET'])
+def export_xlsx():
+    """
+    Tum verileri Excel (.xlsx) olarak indir - SADECE ADMIN.
+    3 sayfa:
+      1) Hasta Verileri: row-per-patient, tum olcumler
+      2) Cleveland Dagilimi: AP ve frogleg (LAT) cleveland zonlarinin dagilimi
+      3) Istatistikler: TAD-AP, TAD frogleg, TAD toplam, NSA, Parker AP/ML icin
+         tanimsal istatistikler (n, ortalama, SS, medyan, min, max, IQR)
+         + outcome bazli alt gruplama (kaynama / failure / belirsiz)
+    """
+    auth = require_admin()
+    if auth:
+        return auth
+    
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+        from flask import Response
+        from datetime import datetime as _dt
+        from sqlalchemy import func
+        from models import PostopAnalysis
+        import io
+        import statistics
+        
+        wb = Workbook()
+        
+        # Ortak stiller
+        header_font = Font(bold=True, color='FFFFFF', size=11)
+        header_fill = PatternFill('solid', fgColor='1E40AF')
+        header_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        thin = Side(border_style='thin', color='CBD5E1')
+        border = Border(left=thin, right=thin, top=thin, bottom=thin)
+        light_fill = PatternFill('solid', fgColor='F8FAFC')
+        
+        # ========== SAYFA 1: Hasta Verileri ==========
+        ws1 = wb.active
+        ws1.title = 'Hasta Verileri'
+        
+        headers = [
+            'Hasta ID', 'Yas', 'Cinsiyet', 'Taraf', 'Civi Markasi', 'Sonuc',
+            'AO Sinif (Preop)', 'AO Confidence',
+            'TAD-AP (mm)', 'TAD Frogleg/LAT (mm)', 'TAD Toplam (Baumgaertner, mm)',
+            'NSA (derece)', 'Cleveland (AP)', 'Cleveland (Frogleg/LAT)',
+            'Parker AP Oran', 'Parker ML Oran',
+            'Risk Skoru', 'Risk Kategori',
+            'Olusturan Doktor', 'Olusturma Tarihi'
+        ]
+        
+        ws1.append(headers)
+        for cell in ws1[1]:
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = header_align
+            cell.border = border
+        ws1.row_dimensions[1].height = 38
+        
+        sex_map = {'M': 'Erkek', 'F': 'Kadin'}
+        side_map = {'right': 'Sag', 'left': 'Sol'}
+        outcome_map = {'union': 'Kaynama', 'failure': 'Failure (cut-out)', 'pending': 'Belirsiz'}
+        
+        # Istatistik icin numeric kolonlari topla
+        stat_data = {
+            'Yas': [],
+            'TAD-AP (mm)': [],
+            'TAD Frogleg/LAT (mm)': [],
+            'TAD Toplam (mm)': [],
+            'NSA (derece)': [],
+            'Parker AP': [],
+            'Parker ML': [],
+        }
+        stat_by_outcome = {}  # {outcome: {metric: [...]}}
+        
+        def _safe_round(v, ndigits):
+            if v is None:
+                return ''
+            try:
+                return round(float(v), ndigits)
+            except (TypeError, ValueError):
+                return ''
+        
+        for p in Patient.query.order_by(Patient.id).all():
+            preop = p.preop_analysis
+            ap = (p.postop_analyses
+                    .filter_by(view_type='AP')
+                    .order_by(PostopAnalysis.created_at.desc())
+                    .first())
+            lat = (p.postop_analyses
+                    .filter_by(view_type='LAT')
+                    .order_by(PostopAnalysis.created_at.desc())
+                    .first())
+            
+            tad_ap = ap.tad_ap_mm if ap else None
+            tad_lat = lat.tad_lat_mm if lat else None
+            tad_total = (tad_ap + tad_lat) if (tad_ap is not None and tad_lat is not None) else None
+            
+            row = [
+                p.id,
+                p.age,
+                sex_map.get(p.sex, p.sex),
+                side_map.get(p.side, p.side),
+                p.nail_brand or '',
+                outcome_map.get(p.outcome or 'pending', p.outcome or 'pending'),
+                (preop.final_class if preop else ''),
+                _safe_round(preop.ai_confidence, 3) if preop else '',
+                _safe_round(tad_ap, 2),
+                _safe_round(tad_lat, 2),
+                _safe_round(tad_total, 2),
+                _safe_round(ap.nsa_deg, 1) if ap else '',
+                (ap.cleveland_zone if ap else ''),
+                (lat.cleveland_zone if lat else ''),
+                _safe_round(ap.parker_ap_ratio, 3) if ap else '',
+                _safe_round(ap.parker_ml_ratio, 3) if ap else '',
+                (ap.risk_score if ap else ''),
+                (ap.risk_category if ap else ''),
+                p.created_by or '',
+                p.created_at.strftime('%Y-%m-%d') if p.created_at else '',
+            ]
+            ws1.append(row)
+            
+            # Stat topla
+            outc = p.outcome or 'pending'
+            if outc not in stat_by_outcome:
+                stat_by_outcome[outc] = {k: [] for k in stat_data.keys()}
+            
+            if p.age is not None:
+                stat_data['Yas'].append(p.age)
+                stat_by_outcome[outc]['Yas'].append(p.age)
+            if tad_ap is not None:
+                stat_data['TAD-AP (mm)'].append(tad_ap)
+                stat_by_outcome[outc]['TAD-AP (mm)'].append(tad_ap)
+            if tad_lat is not None:
+                stat_data['TAD Frogleg/LAT (mm)'].append(tad_lat)
+                stat_by_outcome[outc]['TAD Frogleg/LAT (mm)'].append(tad_lat)
+            if tad_total is not None:
+                stat_data['TAD Toplam (mm)'].append(tad_total)
+                stat_by_outcome[outc]['TAD Toplam (mm)'].append(tad_total)
+            if ap and ap.nsa_deg is not None:
+                stat_data['NSA (derece)'].append(ap.nsa_deg)
+                stat_by_outcome[outc]['NSA (derece)'].append(ap.nsa_deg)
+            if ap and ap.parker_ap_ratio is not None:
+                stat_data['Parker AP'].append(ap.parker_ap_ratio)
+                stat_by_outcome[outc]['Parker AP'].append(ap.parker_ap_ratio)
+            if ap and ap.parker_ml_ratio is not None:
+                stat_data['Parker ML'].append(ap.parker_ml_ratio)
+                stat_by_outcome[outc]['Parker ML'].append(ap.parker_ml_ratio)
+        
+        # Kolon genislikleri (Hasta Verileri sayfasi)
+        col_widths = [9, 6, 9, 7, 14, 18, 13, 11, 12, 18, 22, 11, 14, 18, 12, 12, 10, 13, 16, 14]
+        for i, w in enumerate(col_widths, 1):
+            ws1.column_dimensions[get_column_letter(i)].width = w
+        
+        # Veri satirlarina border + zebra
+        for row_idx in range(2, ws1.max_row + 1):
+            for col_idx in range(1, len(headers) + 1):
+                cell = ws1.cell(row=row_idx, column=col_idx)
+                cell.border = border
+                if row_idx % 2 == 0:
+                    cell.fill = light_fill
+        
+        ws1.freeze_panes = 'B2'
+        
+        # ========== SAYFA 2: Cleveland Dagilimi ==========
+        ws2 = wb.create_sheet('Cleveland Dagilimi')
+        ws2['A1'] = 'Cleveland Zon Dagilimi'
+        ws2['A1'].font = Font(bold=True, size=14, color='1E40AF')
+        ws2['A2'] = 'Civi ucu pozisyonunun femur basinda yerlesimi (Cleveland & Bosworth zon sistemi)'
+        ws2['A2'].font = Font(italic=True, color='64748B', size=11)
+        
+        cleveland_ap = (db.session.query(
+                          PostopAnalysis.cleveland_zone, func.count(PostopAnalysis.id))
+                       .filter_by(view_type='AP')
+                       .group_by(PostopAnalysis.cleveland_zone).all())
+        cleveland_lat = (db.session.query(
+                           PostopAnalysis.cleveland_zone, func.count(PostopAnalysis.id))
+                        .filter_by(view_type='LAT')
+                        .group_by(PostopAnalysis.cleveland_zone).all())
+        
+        ap_dict = {(z or 'Belirsiz'): c for z, c in cleveland_ap}
+        lat_dict = {(z or 'Belirsiz'): c for z, c in cleveland_lat}
+        ap_total = sum(ap_dict.values()) or 1
+        lat_total = sum(lat_dict.values()) or 1
+        
+        ws2.append([])
+        ws2.append(['Zon', 'AP Grafi (n)', 'AP (%)', 'Frogleg/LAT (n)', 'Frogleg/LAT (%)'])
+        hdr_row = ws2.max_row
+        for cell in ws2[hdr_row]:
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = header_align
+            cell.border = border
+        
+        all_zones = sorted(set(list(ap_dict.keys()) + list(lat_dict.keys())))
+        for zone in all_zones:
+            ap_n = ap_dict.get(zone, 0)
+            lat_n = lat_dict.get(zone, 0)
+            ws2.append([
+                zone,
+                ap_n,
+                f'{(ap_n / ap_total * 100):.1f}%' if ap_total else '0.0%',
+                lat_n,
+                f'{(lat_n / lat_total * 100):.1f}%' if lat_total else '0.0%',
+            ])
+        # Toplam satir
+        ws2.append([
+            'TOPLAM',
+            sum(ap_dict.values()),
+            '100.0%' if ap_dict else '-',
+            sum(lat_dict.values()),
+            '100.0%' if lat_dict else '-',
+        ])
+        total_row = ws2.max_row
+        for cell in ws2[total_row]:
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill('solid', fgColor='E0E7FF')
+        
+        # Veri satirlarina border
+        for row_idx in range(hdr_row + 1, ws2.max_row + 1):
+            for col_idx in range(1, 6):
+                ws2.cell(row=row_idx, column=col_idx).border = border
+        
+        for col_letter, w in [('A', 26), ('B', 16), ('C', 12), ('D', 18), ('E', 16)]:
+            ws2.column_dimensions[col_letter].width = w
+        
+        # ========== SAYFA 3: Istatistikler ==========
+        ws3 = wb.create_sheet('Istatistikler')
+        ws3['A1'] = 'Tanimsal Istatistikler'
+        ws3['A1'].font = Font(bold=True, size=14, color='1E40AF')
+        ws3['A2'] = 'TAD-AP, TAD frogleg, TAD toplam (Baumgaertner), NSA, Parker AP/ML olcumlerinin dagilimi'
+        ws3['A2'].font = Font(italic=True, color='64748B', size=11)
+        
+        ws3.append([])
+        ws3.append([
+            'Olcum', 'n', 'Ortalama', 'Std Sapma',
+            'Medyan', 'Min', 'Max', 'IQR (Q1 - Q3)'
+        ])
+        hdr_row3 = ws3.max_row
+        for cell in ws3[hdr_row3]:
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = header_align
+            cell.border = border
+        ws3.row_dimensions[hdr_row3].height = 32
+        
+        def descstat(values):
+            """Tanimsal istatistik. Bos liste icin '-' doner."""
+            if not values:
+                return ['-', '-', '-', '-', '-', '-', '-']
+            n = len(values)
+            mean = sum(values) / n
+            try:
+                sd = statistics.stdev(values) if n > 1 else 0.0
+            except statistics.StatisticsError:
+                sd = 0.0
+            med = statistics.median(values)
+            mn = min(values)
+            mx = max(values)
+            # IQR (sade Tukey hinge)
+            if n >= 4:
+                sorted_v = sorted(values)
+                lower = sorted_v[:n // 2]
+                upper = sorted_v[(n + 1) // 2:]
+                q1 = statistics.median(lower)
+                q3 = statistics.median(upper)
+                iqr_str = f'{q1:.2f} - {q3:.2f}'
+            else:
+                iqr_str = '-'
+            return [n, round(mean, 2), round(sd, 2), round(med, 2),
+                    round(mn, 2), round(mx, 2), iqr_str]
+        
+        # Genel istatistikler
+        ws3.append(['--- TUM HASTALAR ---'])
+        ws3.cell(row=ws3.max_row, column=1).font = Font(bold=True, size=12, color='065F46')
+        ws3.cell(row=ws3.max_row, column=1).fill = PatternFill('solid', fgColor='D1FAE5')
+        
+        for label in stat_data.keys():
+            ws3.append([label] + descstat(stat_data[label]))
+        
+        # Outcome bazli
+        ws3.append([])
+        ws3.append(['--- SONUC BAZINDA ALT GRUPLAR ---'])
+        ws3.cell(row=ws3.max_row, column=1).font = Font(bold=True, size=12, color='1E40AF')
+        ws3.cell(row=ws3.max_row, column=1).fill = PatternFill('solid', fgColor='DBEAFE')
+        
+        for outc, outc_label in [
+            ('union', 'Kaynama (Union)'),
+            ('failure', 'Failure (Cut-out)'),
+            ('pending', 'Belirsiz / Pending'),
+        ]:
+            if outc not in stat_by_outcome:
+                continue
+            ws3.append([])
+            ws3.append([f'>>> {outc_label} (n={len(stat_by_outcome[outc].get("Yas", []))})'])
+            ws3.cell(row=ws3.max_row, column=1).font = Font(bold=True, color='92400E')
+            ws3.cell(row=ws3.max_row, column=1).fill = PatternFill('solid', fgColor='FEF3C7')
+            
+            for metric in stat_data.keys():
+                ws3.append([metric] + descstat(stat_by_outcome[outc].get(metric, [])))
+        
+        # Tum satirlara border (header sonrasi)
+        for row_idx in range(hdr_row3, ws3.max_row + 1):
+            for col_idx in range(1, 9):
+                ws3.cell(row=row_idx, column=col_idx).border = border
+        
+        for col_letter, w in [
+            ('A', 28), ('B', 8), ('C', 12), ('D', 12),
+            ('E', 11), ('F', 9), ('G', 9), ('H', 16)
+        ]:
+            ws3.column_dimensions[col_letter].width = w
+        
+        ws3.freeze_panes = 'A4'
+        
+        # ===== Kaydet =====
+        out = io.BytesIO()
+        wb.save(out)
+        out.seek(0)
+        
+        filename = f'pfn_klinik_veri_{_dt.now().strftime("%Y%m%d")}.xlsx'
+        return Response(
+            out.read(),
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            headers={'Content-Disposition': f'attachment; filename={filename}'}
+        )
+        
+    except ImportError as e:
+        return jsonify({
+            'error': 'openpyxl kutuphanesi yuklenmemis. requirements.txt icine "openpyxl==3.1.2" ekleyip yeniden deploy edin.',
+            'detail': str(e),
+        }), 500
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
         return jsonify({'error': str(e)}), 500
