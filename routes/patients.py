@@ -531,6 +531,7 @@ def export_xlsx():
             'Hasta ID', 'Yas', 'Cinsiyet', 'Taraf', 'Civi Markasi', 'Sonuc',
             'AO Sinif (Preop)', 'AO Confidence', 'AO Manuel Duz.',
             'TAD-AP (mm)', 'TAD Frogleg/LAT (mm)', 'TAD Toplam (Baumgaertner, mm)',
+            'calTAD-AP (Kuzyk, mm)', 'calTAD Toplam (mm)',
             'NSA (derece)', 'Cleveland (AP)', 'Cleveland (Frogleg/LAT)',
             'Parker AP Oran', 'Parker ML Oran',
             'Risk Skoru', 'Risk Kategori',
@@ -556,6 +557,8 @@ def export_xlsx():
             'TAD-AP (mm)': [],
             'TAD Frogleg/LAT (mm)': [],
             'TAD Toplam (mm)': [],
+            'calTAD-AP (mm)': [],
+            'calTAD Toplam (mm)': [],
             'NSA (derece)': [],
             'Parker AP': [],
             'Parker ML': [],
@@ -585,6 +588,10 @@ def export_xlsx():
             tad_lat = lat.tad_lat_mm if lat else None
             tad_total = (tad_ap + tad_lat) if (tad_ap is not None and tad_lat is not None) else None
             
+            # calTAD (Kuzyk)
+            cal_ap = ap.caltad_ap_mm if ap else None
+            cal_total = (cal_ap + tad_lat) if (cal_ap is not None and tad_lat is not None) else None
+            
             # Duzeltme isaretleri
             preop_corrected_flag = 'Evet' if (preop and preop.manual_corrected) else ''
             kp_corrected_flag = ''
@@ -606,6 +613,8 @@ def export_xlsx():
                 _safe_round(tad_ap, 2),
                 _safe_round(tad_lat, 2),
                 _safe_round(tad_total, 2),
+                _safe_round(cal_ap, 2),
+                _safe_round(cal_total, 2),
                 _safe_round(ap.nsa_deg, 1) if ap else '',
                 (ap.cleveland_zone if ap else ''),
                 (lat.cleveland_zone if lat else ''),
@@ -636,6 +645,12 @@ def export_xlsx():
             if tad_total is not None:
                 stat_data['TAD Toplam (mm)'].append(tad_total)
                 stat_by_outcome[outc]['TAD Toplam (mm)'].append(tad_total)
+            if cal_ap is not None:
+                stat_data['calTAD-AP (mm)'].append(cal_ap)
+                stat_by_outcome[outc]['calTAD-AP (mm)'].append(cal_ap)
+            if cal_total is not None:
+                stat_data['calTAD Toplam (mm)'].append(cal_total)
+                stat_by_outcome[outc]['calTAD Toplam (mm)'].append(cal_total)
             if ap and ap.nsa_deg is not None:
                 stat_data['NSA (derece)'].append(ap.nsa_deg)
                 stat_by_outcome[outc]['NSA (derece)'].append(ap.nsa_deg)
@@ -646,8 +661,8 @@ def export_xlsx():
                 stat_data['Parker ML'].append(ap.parker_ml_ratio)
                 stat_by_outcome[outc]['Parker ML'].append(ap.parker_ml_ratio)
         
-        # Kolon genislikleri (Hasta Verileri sayfasi) - 22 kolon
-        col_widths = [9, 6, 9, 7, 14, 18, 13, 11, 12, 12, 18, 22, 11, 14, 18, 12, 12, 10, 13, 13, 16, 14]
+        # Kolon genislikleri (Hasta Verileri sayfasi) - 24 kolon (calTAD AP ve Toplam dahil)
+        col_widths = [9, 6, 9, 7, 14, 18, 13, 11, 12, 12, 18, 22, 16, 18, 11, 14, 18, 12, 12, 10, 13, 13, 16, 14]
         for i, w in enumerate(col_widths, 1):
             ws1.column_dimensions[get_column_letter(i)].width = w
         

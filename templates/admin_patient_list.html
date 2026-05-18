@@ -14,6 +14,7 @@
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">
     <h2 class="section-title" style="margin-bottom:0">Hasta Listesi (Admin Goruntusu)</h2>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button id="bulkCaltadBtn" class="btn" style="background:#f97316;color:white" onclick="recomputeAllCaltad()">⚡ Tum AP'lerde calTAD Hesapla</button>
       <a href="/api/patients/export-xlsx" class="btn btn-success" download>📊 Excel indir (istatistiklerle)</a>
       <a href="/api/patients/export-csv" class="btn btn-secondary" download>📥 CSV indir</a>
       <a href="/" class="btn btn-primary">+ Yeni Hasta</a>
@@ -175,6 +176,47 @@ function getOutcomeLabel(o) {
 ['sideFilter', 'sexFilter', 'outcomeFilter', 'nailFilter', 'correctionFilter'].forEach(id => {
   document.getElementById(id).addEventListener('change', loadPatients);
 });
+
+async function recomputeAllCaltad() {
+  const btn = document.getElementById('bulkCaltadBtn');
+  if (!confirm('Tum AP grafilerin uzerinde calTAD hesaplanacak.\n\nMevcut TAD, NSA, Cleveland, Parker degerleri DEGISTIRILMEZ - sadece calTAD doldurulacak.\n\nDevam edilsin mi?')) {
+    return;
+  }
+  
+  const originalText = btn.textContent;
+  btn.disabled = true;
+  btn.style.opacity = '0.6';
+  btn.textContent = '⏳ Hesaplaniyor...';
+  
+  try {
+    const res = await fetch('/api/postop/recompute-all-caltad', {method: 'POST'});
+    const data = await res.json();
+    
+    if (data.success) {
+      let msg = `✓ calTAD hesaplama tamamlandi:\n\n`;
+      msg += `   Islenen: ${data.processed} AP analiz\n`;
+      msg += `   Atlanan: ${data.skipped} (keypoint eksik)\n`;
+      msg += `   Toplam: ${data.total_ap_analyses}\n`;
+      if (data.error_count > 0) {
+        msg += `   Hata: ${data.error_count}\n`;
+        msg += `\nIlk birkac hata:\n`;
+        data.errors.slice(0, 5).forEach(e => {
+          msg += `   • Analiz #${e.analysis_id}: ${e.error}\n`;
+        });
+      }
+      alert(msg);
+      loadPatients();  // Yeniden yukle (Excel butonu artik calTAD dolu indirir)
+    } else {
+      alert('Hata: ' + (data.error || 'Bilinmeyen'));
+    }
+  } catch (e) {
+    alert('Baglanti hatasi: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.style.opacity = '1';
+    btn.textContent = originalText;
+  }
+}
 
 loadPatients();
 </script>

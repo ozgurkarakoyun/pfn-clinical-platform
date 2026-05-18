@@ -731,6 +731,37 @@ async function loadCombined() {
     }
     html += '</div>';
     
+    // calTAD (Kuzyk 2012) - turuncu cizgi panel
+    if (c.caltad_ap_mm !== null && c.caltad_ap_mm !== undefined) {
+      html += '<div style="margin-top:18px;padding-top:14px;border-top:1px dashed #cbd5e1">';
+      html += '<div style="font-size:12px;color:#92400e;font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:10px;height:10px;background:#f97316;border-radius:50%"></span>calTAD (Kuzyk 2012) - Kalkar-referansli</div>';
+      html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">';
+      html += `<div class="metric-mini" style="border-left-color:#f97316"><div class="label">calTAD-AP</div><div class="value">${c.caltad_ap_mm.toFixed(2)} mm</div></div>`;
+      // calTAD LAT yok (Kuzyk LAT'ta modifikasyon yapmadi), TAD-LAT'i goster
+      html += `<div class="metric-mini" style="border-left-color:#94a3b8"><div class="label">TAD-LAT</div><div class="value">${c.tad_lat_mm !== null ? c.tad_lat_mm.toFixed(2) + ' mm' : '-'}</div></div>`;
+      if (c.caltad_total_mm !== null && c.caltad_total_mm !== undefined) {
+        html += `<div class="metric-mini" style="border-left-color:#ea580c;background:#fff7ed"><div class="label">calTAD TOPLAM</div><div class="value">${c.caltad_total_mm.toFixed(2)} mm</div></div>`;
+      } else {
+        html += '<div></div>';
+      }
+      html += '</div>';
+      
+      // calTAD uyari
+      if (c.caltad_total_mm !== null && c.caltad_total_mm !== undefined) {
+        if (c.caltad_over_threshold) {
+          html += '<div class="alert alert-error" style="margin-top:10px;background:#fed7aa;color:#7c2d12;border-left:3px solid #ea580c"><strong>calTAD UYARISI:</strong> Toplam calTAD > 25 mm - kalkar referansli risk yuksek</div>';
+        } else {
+          html += '<div class="alert alert-success" style="margin-top:10px;background:#fff7ed;color:#9a3412;border-left:3px solid #f97316"><strong>calTAD:</strong> Toplam calTAD &lt; 25 mm</div>';
+        }
+      } else if (c.caltad_over_threshold !== null && c.caltad_over_threshold !== undefined) {
+        // AP-only durumu
+        html += c.caltad_over_threshold ?
+          '<div class="alert alert-warning" style="margin-top:10px;background:#fed7aa;color:#7c2d12"><strong>calTAD UYARISI:</strong> calTAD-AP > 15 mm</div>' :
+          '<div class="alert alert-info" style="margin-top:10px;background:#fff7ed;color:#9a3412">Sadece AP icin calTAD. Lateral eklenirse toplam calTAD hesaplanir.</div>';
+      }
+      html += '</div>';
+    }
+    
     if (c.method === 'baumgaertner_complete') {
       html += c.over_threshold ?
         '<div class="alert alert-error" style="margin-top:14px"><strong>UYARI:</strong> Toplam TAD > 25 mm (Baumgaertner cut-off) - Cut-out riski yuksek</div>' :

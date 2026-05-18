@@ -69,6 +69,51 @@ def compute_apex_baumgaertner(keypoints):
     return (float(apex[0]), float(apex[1])), x_ap_pixel, diameter_pixel, 'anatomic_neck_axis'
 
 
+def compute_apex_caltad(keypoints):
+    """
+    calTAD referans noktasi (Kuzyk 2012, kalkar-tabanli TAD).
+    
+    Geometri:
+      - Boyun ekseni yonu u = (HC - ND) / |HC - ND|
+      - Kalkar hatti: HI noktasindan gecen, u'ya PARALEL cizgi
+      - calTAD ref = bu kalkar hattinin femur basi cemberini (HI disinda) terk ettigi nokta
+    
+    HI cember uzerinde oldugu icin denklem sadelesir:
+      Cember: |P - HC|^2 = R^2
+      P = HI + t*u  uzerinde
+      => |HI - HC|^2 + 2t*(HI-HC).u + t^2 = R^2
+      |HI - HC| ≈ R oldugu icin sabit terim R^2'ye yakindir, t=0 (HI) bir kok
+      => t = -2 * ((HI - HC) . u)  diger kokun degeri (uzak kesisim)
+    
+    Geri donus: (cal_ref_point, screw_tip_to_calref_pixel_mesafesi, diameter_pixel, method)
+    """
+    screw_tip = np.array(keypoints['screw_tip'])
+    head_center = np.array(keypoints['head_center'])
+    head_inferior = np.array(keypoints['head_inferior'])
+    neck_distal = np.array(keypoints['neck_distal'])
+    
+    _, _, diameter_pixel = compute_femur_head_geometry(keypoints)
+    
+    neck_axis = head_center - neck_distal
+    axis_length = np.linalg.norm(neck_axis)
+    
+    if axis_length < 1e-6:
+        # Fallback: HI kendisini kullan
+        x_cal = float(np.linalg.norm(screw_tip - head_inferior))
+        return (float(head_inferior[0]), float(head_inferior[1])), x_cal, diameter_pixel, 'fallback_HI'
+    
+    u = neck_axis / axis_length
+    
+    # HI - HC vektoru; ust formulun direkt uygulanmasi
+    hi_minus_hc = head_inferior - head_center
+    t = -2.0 * float(np.dot(hi_minus_hc, u))
+    cal_ref = head_inferior + t * u
+    
+    x_cal_pixel = float(np.linalg.norm(screw_tip - cal_ref))
+    
+    return (float(cal_ref[0]), float(cal_ref[1])), x_cal_pixel, diameter_pixel, 'calcar_parallel'
+
+
 def compute_pfn_parameters(keypoints, pixel_spacing_mm=0.14, D_true_mm=45.0, manual_apex=None, view_type='AP'):
     """
     PFN grafisinden klinik parametreler.
@@ -109,6 +154,22 @@ def compute_pfn_parameters(keypoints, pixel_spacing_mm=0.14, D_true_mm=45.0, man
     else:
         tad_baumgaertner = 0
     d_measured_mm = d_ap_pixel * pixel_spacing_mm
+    
+    # calTAD (Kuzyk 2012): SADECE AP icin anlamli. LAT'ta None doner.
+    # Kullanici manual_apex verdiyse calTAD da hesaplanmaz (manuel ovveride respect).
+    caltad_apex_point = None
+    caltad_mm = None
+    caltad_pixel = None
+    caltad_method = None
+    if view_type == 'AP' and manual_apex is None:
+        try:
+            caltad_apex_point, caltad_pixel, _, caltad_method = compute_apex_caltad(kp)
+            if d_ap_pixel > 0:
+                caltad_mm = (caltad_pixel / d_ap_pixel) * D_true_mm
+        except Exception:
+            # Keypoint eksikse veya hesaplama coktuyse sessizce gec
+            caltad_apex_point = None
+            caltad_mm = None
     
     # NSA (her iki view'da da neck-shaft acisi olcuiulebilir, gerci LAT'ta klinik anlami farkli)
     neck_line = (kp['head_center'], kp['neck_distal'])
@@ -234,6 +295,13 @@ def compute_pfn_parameters(keypoints, pixel_spacing_mm=0.14, D_true_mm=45.0, man
         'apex_point': [float(round(apex[0], 2)), float(round(apex[1], 2))],
         'x_ap_pixel': round(x_ap_pixel, 2),
         'apex_method': method,
+        # calTAD (sadece AP icin dolu, manuel apex disinda)
+        'calTAD_AP_mm': round(caltad_mm, 2) if caltad_mm is not None else None,
+        'calTAD_apex_point': (
+            [float(round(caltad_apex_point[0], 2)), float(round(caltad_apex_point[1], 2))]
+            if caltad_apex_point is not None else None
+        ),
+        'calTAD_method': caltad_method,
     }
     
     # LAT'ta TAD_LAT_mm da return et (acik adlandirma)

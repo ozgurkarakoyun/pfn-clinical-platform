@@ -331,6 +331,10 @@ const state = {
   lastParams: null,
   lastRisk: null,
   
+  // calTAD (Kuzyk 2012) - sadece AP view'da dolu
+  caltadApex: null,    // [x, y] image coords, calcar paraleli femur basini terk ettigi nokta
+  caltadMm: null,      // mm cinsinden calTAD-AP degeri
+  
   // Image details
   imageUrl: null,
   detectedSide: null,
@@ -427,8 +431,15 @@ async function init() {
       femur_head_diameter_measured_mm: a.femur_head_diameter_mm,
       apex_point: a.apex_point,
       apex_method: a.apex_method,
+      calTAD_AP_mm: VIEW_TYPE === 'AP' ? a.caltad_ap_mm : null,
+      calTAD_apex_point: VIEW_TYPE === 'AP' ? a.caltad_apex_point : null,
     };
     state.lastTadMm = VIEW_TYPE === 'AP' ? a.tad_ap_mm : a.tad_lat_mm;
+    // calTAD - sadece AP'de anlamli, LAT'ta gosterme
+    if (VIEW_TYPE === 'AP') {
+      state.caltadApex = a.caltad_apex_point;
+      state.caltadMm = a.caltad_ap_mm;
+    }
     state.lastRisk = {
       risk_score: a.risk_score,
       category: a.risk_category,
@@ -575,6 +586,60 @@ function drawCanvas() {
     ctx.fillRect(apexX + ringSize + 2/zoom, apexY - 8/zoom, (isManualApex ? 18 : 14)/zoom, 16/zoom);
     ctx.fillStyle = apexColor;
     ctx.fillText(labelText, apexX + ringSize + 4/zoom, apexY + 4/zoom);
+  }
+  
+  // calTAD-AP cizgisi (turuncu kesik) - SADECE AP icin
+  if (VIEW_TYPE === 'AP' && state.caltadApex && state.keypoints.screw_tip && state.caltadMm !== null) {
+    const calX = state.caltadApex[0] * scale;
+    const calY = state.caltadApex[1] * scale;
+    const tipX = state.keypoints.screw_tip[0] * scale;
+    const tipY = state.keypoints.screw_tip[1] * scale;
+    
+    // Olcum hatti (ST -> calTAD ref)
+    ctx.strokeStyle = '#f97316';  // turuncu
+    ctx.lineWidth = 2.5 / zoom;
+    ctx.setLineDash([6/zoom, 4/zoom]);
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(calX, calY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    
+    // mm etiketi (TAD etiketinin ALTINA)
+    const midX = (tipX + calX) / 2;
+    const midY = (tipY + calY) / 2;
+    const label = `${state.caltadMm.toFixed(1)} mm (calTAD)`;
+    ctx.font = `bold ${11/zoom}px sans-serif`;
+    const metrics = ctx.measureText(label);
+    const padding = 4/zoom;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillRect(midX + 8/zoom, midY + 13/zoom, metrics.width + 2*padding, 18/zoom);
+    ctx.fillStyle = '#f97316';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, midX + 8/zoom + padding, midY + 26/zoom);
+    
+    // calTAD ref isareti (turuncu daire)
+    const cSize = 6 / zoom;
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.lineWidth = 2/zoom;
+    ctx.beginPath();
+    ctx.arc(calX, calY, cSize, 0, 2*Math.PI);
+    ctx.stroke();
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(calX, calY, cSize, 0, 2*Math.PI);
+    ctx.fill();
+    ctx.fillStyle = 'white';
+    ctx.beginPath();
+    ctx.arc(calX, calY, cSize/3, 0, 2*Math.PI);
+    ctx.fill();
+    
+    // "C" etiketi (calTAD)
+    ctx.font = `bold ${11/zoom}px sans-serif`;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillRect(calX + 9/zoom + 2/zoom, calY - 8/zoom, 14/zoom, 16/zoom);
+    ctx.fillStyle = '#f97316';
+    ctx.fillText('C', calX + 9/zoom + 4/zoom, calY + 4/zoom);
   }
   
   // Keypointler
@@ -1133,6 +1198,12 @@ async function recalculate() {
     state.lastTadMm = data.parameters.TAD_AP_mm;
     state.apexMethod = data.parameters.apex_method;
     
+    // calTAD - sadece AP'de dolar
+    if (VIEW_TYPE === 'AP') {
+      state.caltadApex = data.parameters.calTAD_apex_point;
+      state.caltadMm = data.parameters.calTAD_AP_mm;
+    }
+    
     drawCanvas();
     showResults();
     showRisk();
@@ -1159,9 +1230,15 @@ function showResults() {
   
   body.innerHTML = `
     <div class="metric-row">
-      <span class="label">TAD-${VIEW_TYPE}</span>
+      <span class="label">TAD-${VIEW_TYPE} (Baumg.)</span>
       <span class="value" style="color:#fbbf24">${(p.TAD_AP_mm || 0).toFixed(2)} mm</span>
     </div>
+    ${(!isLat && p.calTAD_AP_mm !== null && p.calTAD_AP_mm !== undefined) ? `
+    <div class="metric-row">
+      <span class="label">calTAD-AP (Kuzyk)</span>
+      <span class="value" style="color:#f97316">${p.calTAD_AP_mm.toFixed(2)} mm</span>
+    </div>
+    ` : ''}
     <div class="metric-row">
       <span class="label">NSA</span>
       <span class="value">${(p.NSA_deg || 0).toFixed(1)}°</span>
@@ -1186,7 +1263,8 @@ function showResults() {
     <details style="margin-top:8px;font-size:11px">
       <summary style="cursor:pointer;color:#64748b;font-weight:600">Detaylar</summary>
       <div style="margin-top:6px;padding:6px;background:#f8fafc;border-radius:4px;color:#475569">
-        APEX: (${p.apex_point ? p.apex_point[0].toFixed(0) + ', ' + p.apex_point[1].toFixed(0) : '-'})<br>
+        APEX (sari): (${p.apex_point ? p.apex_point[0].toFixed(0) + ', ' + p.apex_point[1].toFixed(0) : '-'})<br>
+        ${(!isLat && p.calTAD_apex_point) ? 'calTAD ref (turuncu): (' + p.calTAD_apex_point[0].toFixed(0) + ', ' + p.calTAD_apex_point[1].toFixed(0) + ')<br>' : ''}
         Method: ${p.apex_method || '-'}<br>
         Pixel-spacing: ${state.pixelSpacing.toFixed(4)} mm/px<br>
         D_true: ${state.dTrueMm} mm

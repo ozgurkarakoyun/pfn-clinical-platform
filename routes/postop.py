@@ -240,6 +240,8 @@ def analyze_postop(patient_id):
             parker_ap_ratio=params.get('Parker_AP_ratio'),
             parker_ml_ratio=params.get('Parker_ML_ratio'),
             femur_head_diameter_mm=params.get('femur_head_diameter_measured_mm'),
+            caltad_ap_mm=params.get('calTAD_AP_mm') if view_type == 'AP' else None,
+            caltad_apex_point=params.get('calTAD_apex_point') if view_type == 'AP' else None,
             risk_score=risk.get('risk_score'),
             risk_category=risk.get('category'),
             risk_factors=risk.get('risk_factors', []),
@@ -306,6 +308,9 @@ def recalculate(analysis_id):
         
         if analysis.view_type == 'AP':
             analysis.tad_ap_mm = params.get('TAD_AP_mm')
+            # calTAD sadece AP icin (Kuzyk modifikasyonu sadece AP'de)
+            analysis.caltad_ap_mm = params.get('calTAD_AP_mm')
+            analysis.caltad_apex_point = params.get('calTAD_apex_point')
         else:
             analysis.tad_lat_mm = params.get('TAD_AP_mm')
         
@@ -409,9 +414,12 @@ def combined_tad(patient_id):
             'tad_ap_mm': ap.tad_ap_mm if ap else None,
             'tad_lat_mm': lat.tad_lat_mm if lat else None,
             'tad_total_mm': None,
+            'caltad_ap_mm': ap.caltad_ap_mm if ap else None,
+            'caltad_total_mm': None,
             'method': None,
             'risk_threshold_mm': None,
             'over_threshold': None,
+            'caltad_over_threshold': None,
         }
         
         if ap and lat and ap.tad_ap_mm is not None and lat.tad_lat_mm is not None:
@@ -422,14 +430,103 @@ def combined_tad(patient_id):
                 'risk_threshold_mm': 25,
                 'over_threshold': total > 25,
             })
+            # calTAD total: calTAD_AP + TAD_LAT (Kuzyk: LAT'ta modifikasyon yok)
+            if ap.caltad_ap_mm is not None:
+                cal_total = ap.caltad_ap_mm + lat.tad_lat_mm
+                result.update({
+                    'caltad_total_mm': round(cal_total, 2),
+                    'caltad_over_threshold': cal_total > 25,
+                })
         elif ap and ap.tad_ap_mm is not None:
             result.update({
                 'method': 'ap_only',
                 'risk_threshold_mm': 15,
                 'over_threshold': ap.tad_ap_mm > 15,
             })
+            if ap.caltad_ap_mm is not None:
+                result['caltad_over_threshold'] = ap.caltad_ap_mm > 15
         
         return jsonify({'success': True, 'combined': result})
         
     except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@postop_bp.route('/recompute-all-caltad', methods=['POST'])
+def recompute_all_caltad():
+    """
+    Tum AP postop analizleri uzerinde calTAD'i yeniden hesapla.
+    SADECE ADMIN. Mevcut TAD, NSA, Cleveland, Parker degerleri DEGISTIRILMEZ -
+    sadece caltad_ap_mm ve caltad_apex_point doldurulur/guncellenir.
+    
+    Geri donus: {processed: int, skipped: int, errors: list}
+    """
+    if session.get('role') != 'admin':
+        return jsonify({'error': 'Admin yetkisi gerekli'}), 403
+    
+    try:
+        from ai.geometrik_modul import compute_apex_caltad
+        
+        ap_analyses = PostopAnalysis.query.filter_by(view_type='AP').all()
+        
+        processed = 0
+        skipped = 0
+        errors = []
+        
+        for analysis in ap_analyses:
+            try:
+                # Keypoint kontrol
+                kp_data = analysis.keypoints
+                if not kp_data:
+                    skipped += 1
+                    continue
+                
+                required = ['head_center', 'head_inferior', 'neck_distal', 'screw_tip',
+                            'head_superior', 'head_medial', 'head_lateral']
+                missing = [n for n in required if n not in kp_data or not kp_data[n]]
+                if missing:
+                    skipped += 1
+                    continue
+                
+                # Keypoint dict normalize
+                keypoints_dict = {}
+                for name, kp in kp_data.items():
+                    if isinstance(kp, (list, tuple)) and len(kp) == 2:
+                        keypoints_dict[name] = (float(kp[0]), float(kp[1]))
+                
+                # Apex hesabi
+                cal_ref, x_cal_pixel, d_pixel, method = compute_apex_caltad(keypoints_dict)
+                
+                # mm'ye donustur
+                D_true = float(analysis.d_true_mm or 45.0)
+                if d_pixel > 0:
+                    cal_mm = round((x_cal_pixel / d_pixel) * D_true, 2)
+                else:
+                    cal_mm = None
+                
+                analysis.caltad_ap_mm = cal_mm
+                analysis.caltad_apex_point = [
+                    round(cal_ref[0], 2),
+                    round(cal_ref[1], 2),
+                ]
+                processed += 1
+                
+            except Exception as e:
+                errors.append({'analysis_id': analysis.id, 'error': str(e)[:200]})
+        
+        db.session.commit()
+        
+        return jsonify({
+            'success': True,
+            'processed': processed,
+            'skipped': skipped,
+            'total_ap_analyses': len(ap_analyses),
+            'errors': errors[:20],  # ilk 20 hata yeterli
+            'error_count': len(errors),
+        })
+        
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+        traceback.print_exc()
         return jsonify({'error': str(e)}), 500

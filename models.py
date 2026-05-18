@@ -160,6 +160,10 @@ class PostopAnalysis(db.Model):
     parker_ml_ratio = db.Column(db.Float, nullable=True)
     femur_head_diameter_mm = db.Column(db.Float, nullable=True)
     
+    # calTAD (Kuzyk 2012) - sadece AP view'da dolu
+    caltad_ap_mm = db.Column(db.Float, nullable=True)
+    caltad_apex_point = db.Column(db.JSON, nullable=True)  # [x, y] piksel
+    
     risk_score = db.Column(db.Integer, nullable=True)
     risk_category = db.Column(db.String(20), nullable=True)
     risk_factors = db.Column(db.JSON, nullable=True)
@@ -201,6 +205,8 @@ class PostopAnalysis(db.Model):
             'parker_ap_ratio': self.parker_ap_ratio,
             'parker_ml_ratio': self.parker_ml_ratio,
             'femur_head_diameter_mm': self.femur_head_diameter_mm,
+            'caltad_ap_mm': self.caltad_ap_mm,
+            'caltad_apex_point': self.caltad_apex_point,
             'risk_score': self.risk_score,
             'risk_category': self.risk_category,
             'risk_factors': self.risk_factors,

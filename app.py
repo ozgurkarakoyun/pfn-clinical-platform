@@ -78,6 +78,9 @@ def _ensure_tables():
                     "ALTER TABLE postop_analyses ADD COLUMN IF NOT EXISTS image_url TEXT",
                     "ALTER TABLE postop_analyses ADD COLUMN IF NOT EXISTS storage_id VARCHAR(500)",
                     "ALTER TABLE postop_analyses ADD COLUMN IF NOT EXISTS storage_type VARCHAR(20)",
+                    # calTAD kolonlari (Kuzyk 2012)
+                    "ALTER TABLE postop_analyses ADD COLUMN IF NOT EXISTS caltad_ap_mm DOUBLE PRECISION",
+                    "ALTER TABLE postop_analyses ADD COLUMN IF NOT EXISTS caltad_apex_point JSON",
                     # image_filename'i nullable yap (manuel-only icin)
                     "ALTER TABLE preop_analyses ALTER COLUMN image_filename DROP NOT NULL",
                     "ALTER TABLE postop_analyses ALTER COLUMN image_filename DROP NOT NULL",
