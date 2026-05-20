@@ -197,6 +197,79 @@ def compute_parker_ratios(keypoints, view_type='AP'):
     }
 
 
+def combine_cleveland_zones(ap_zone, lat_zone):
+    """
+    AP grafi (S/C/I) + LAT grafi (P/C/A) verilerini birlestirerek
+    Cleveland 1-9 zone numarasini hesaplar.
+    
+    Cleveland zon sistemi (3x3 grid, kullanici tanimina gore):
+                Posterior  Central  Anterior
+    Superior      Zone 1   Zone 2   Zone 3
+    Central       Zone 4   Zone 5   Zone 6
+    Inferior      Zone 7   Zone 8   Zone 9
+    
+    Klinik yorum:
+      Zone 5 = central-central (ideal)
+      Zone 8 = inferior-central (en sik tercih edilen, kalkar destekli)
+      Zone 1-3 = superior yerlesimler (cut-out riskli)
+      Zone 1/4/7 = posterior yerlesimler
+      Zone 3/6/9 = anterior yerlesimler
+    
+    Args:
+        ap_zone:  'superior' | 'central' | 'inferior'  (AP grafiden)
+        lat_zone: 'posterior' | 'central' | 'anterior' (LAT grafiden)
+    
+    Returns:
+        dict {'zone_number': 1-9, 'zone_label': 'superior_posterior' vb., 'clinical': '...'}
+        veya parametre eksikse {'zone_number': None, ...}
+    """
+    if not ap_zone or not lat_zone:
+        return {'zone_number': None, 'zone_label': None, 'clinical': None}
+    
+    # Grid pozisyonlarini sayisal indekslere donustur
+    row_map = {'superior': 0, 'central': 1, 'inferior': 2}
+    col_map = {'posterior': 0, 'central': 1, 'anterior': 2}
+    
+    row = row_map.get(ap_zone)
+    col = col_map.get(lat_zone)
+    
+    if row is None or col is None:
+        return {'zone_number': None, 'zone_label': None, 'clinical': None}
+    
+    # 1-indexed zone numarasi (yukaridaki tabloya gore)
+    zone_number = row * 3 + col + 1  # 0,0 -> 1; 0,1 -> 2; 2,2 -> 9
+    
+    zone_labels = {
+        1: 'superior_posterior',
+        2: 'superior_central',
+        3: 'superior_anterior',
+        4: 'central_posterior',
+        5: 'central_central',
+        6: 'central_anterior',
+        7: 'inferior_posterior',
+        8: 'inferior_central',
+        9: 'inferior_anterior',
+    }
+    
+    clinical_notes = {
+        1: 'Superior-posterior: cut-out riski yuksek',
+        2: 'Superior-central: cut-out riski yuksek',
+        3: 'Superior-anterior: cut-out riski yuksek',
+        4: 'Central-posterior: kabul edilebilir',
+        5: 'Central-central: IDEAL yerlesim',
+        6: 'Central-anterior: kabul edilebilir',
+        7: 'Inferior-posterior: dikkatli takip',
+        8: 'Inferior-central: GUVENLI yerlesim (kalkar destekli)',
+        9: 'Inferior-anterior: dikkatli takip',
+    }
+    
+    return {
+        'zone_number': zone_number,
+        'zone_label': zone_labels.get(zone_number),
+        'clinical': clinical_notes.get(zone_number),
+    }
+
+
 def compute_pfn_parameters(keypoints, pixel_spacing_mm=0.14, D_true_mm=45.0, manual_apex=None, view_type='AP'):
     """
     PFN grafisinden klinik parametreler.
@@ -268,21 +341,20 @@ def compute_pfn_parameters(keypoints, pixel_spacing_mm=0.14, D_true_mm=45.0, man
     parker_ml_ratio = None
     parker_intersect = None
     
+    # Cleveland klasifikasyonu - SADECE TEK BIR VIEW'DA TUM SINIF YAZILMAZ
+    # AP grafide: sadece S/C/I (superior/central/inferior) - 3 sinif
+    # LAT grafide: sadece P/C/A (posterior/central/anterior) - 3 sinif  
+    #   LAT'ta y ekseni kullanilir: ust=anterior, alt=posterior (radyografi konvansiyonu)
+    # 9 zonluk Cleveland sayisal degeri (1-9) sadece HER IKI view birlikteyse hesaplanir
+    # ve patient_detail.html'de combined endpoint uzerinden gosterilir.
+    cleveland_zone = None  # 'superior'|'central'|'inferior' (AP) veya 'posterior'|'central'|'anterior' (LAT)
+    parker_ap_ratio = None
+    parker_ml_ratio = None
+    parker_intersect = None
+    
     if view_type == 'AP':
-        # Cleveland 9-zon
-        lateral_to_medial_x = kp['head_medial'][0] - kp['head_lateral'][0]
-        if abs(lateral_to_medial_x) > 1:
-            x_ratio = (kp['screw_tip'][0] - kp['head_lateral'][0]) / lateral_to_medial_x
-        else:
-            x_ratio = 0.5
-        
-        if x_ratio < 0.33:
-            x_zone = 'lateral'
-        elif x_ratio < 0.67:
-            x_zone = 'central'
-        else:
-            x_zone = 'medial'
-        
+        # AP grafide: superior-inferior konumu (vida ucu uzerinden, basit klinik yorum)
+        # Y ekseni: HS_y (superior, ust) ile HI_y (inferior, alt) arasi
         sup_to_inf_y = kp['head_inferior'][1] - kp['head_superior'][1]
         if abs(sup_to_inf_y) > 1:
             y_ratio = (kp['screw_tip'][1] - kp['head_superior'][1]) / sup_to_inf_y
@@ -290,15 +362,14 @@ def compute_pfn_parameters(keypoints, pixel_spacing_mm=0.14, D_true_mm=45.0, man
             y_ratio = 0.5
         
         if y_ratio < 0.33:
-            y_zone = 'superior'
+            cleveland_zone = 'superior'
         elif y_ratio < 0.67:
-            y_zone = 'central'
+            cleveland_zone = 'central'
         else:
-            y_zone = 'inferior'
+            cleveland_zone = 'inferior'
         
-        cleveland_zone = f"{y_zone}_{x_zone}"
-        
-        # Parker AP (vida-femur eksen kesisimi)
+        # Parker AP S-I icin yardimci hesap (eski mantik korunuyor - backward compat)
+        # Yeni Parker_SI_corrected zaten asagida compute_parker_ratios ile dogru hesaplaniyor
         parker_intersect = line_line_intersection(
             tuple(kp['neck_distal']), tuple(kp['screw_tip']),
             tuple(kp['head_superior']), tuple(kp['head_inferior'])
@@ -315,48 +386,44 @@ def compute_pfn_parameters(keypoints, pixel_spacing_mm=0.14, D_true_mm=45.0, man
             parker_ap_ratio = y_ratio
             parker_intersect = (float(kp['screw_tip'][0]), float(kp['screw_tip'][1]))
         
-        parker_ml_ratio = x_ratio
+        # Parker ML (M-L yon) backward compat icin
+        lateral_to_medial_x = kp['head_medial'][0] - kp['head_lateral'][0]
+        if abs(lateral_to_medial_x) > 1:
+            parker_ml_ratio = (kp['screw_tip'][0] - kp['head_lateral'][0]) / lateral_to_medial_x
+        else:
+            parker_ml_ratio = 0.5
     
     elif view_type == 'LAT':
-        # LAT grafide medial/lateral kavrami yok - anterior/posterior var
-        # head_medial -> anterior cortex tahmini, head_lateral -> posterior cortex tahmini olarak kullanilir
-        # AMA bu keypoint isimleri AP'ye gore. LAT'ta yorumu farkli.
-        # Asagidaki hesap "sagittal plane'de vidanin anterior-posterior konumu"nu verir
+        # LAT grafide: anterior-posterior konumu - DIKEY EKSEN KULLANILIR
+        # Radyografi konvansiyonu: grafinin ust kismi anterior, alt kismi posterior
+        # head_superior keypoint'i grafide YUKARI noktayi gosterir -> anterior
+        # head_inferior keypoint'i grafide ASAGI noktayi gosterir -> posterior
+        # 
+        # NOT: keypoint isimleri AP konvansiyonuna gore (head_superior, head_inferior),
+        # ama LAT grafide y ekseni anterior(yukari)-posterior(asagi) yonune denk gelir.
         
-        ap_axis = kp['head_medial'][0] - kp['head_lateral'][0]  # Sagittal axis on radiograph
-        if abs(ap_axis) > 1:
-            ap_ratio = (kp['screw_tip'][0] - kp['head_lateral'][0]) / ap_axis
+        ant_to_post_y = kp['head_inferior'][1] - kp['head_superior'][1]
+        if abs(ant_to_post_y) > 1:
+            # head_superior (y kucuk, ust) = anterior taraf
+            # head_inferior (y buyuk, alt) = posterior taraf
+            # screw_tip_y'nin bu eksendeki konumu:
+            # y_ratio: 0 = anterior (en ust), 1 = posterior (en alt)
+            y_ratio = (kp['screw_tip'][1] - kp['head_superior'][1]) / ant_to_post_y
         else:
-            ap_ratio = 0.5
+            y_ratio = 0.5
         
-        # Parker LAT: anterior-posterior pozisyon
-        if ap_ratio < 0.33:
-            ap_position = 'posterior'
-        elif ap_ratio < 0.67:
-            ap_position = 'central'
+        if y_ratio < 0.33:
+            cleveland_zone = 'anterior'   # grafide ust (HS yakini)
+        elif y_ratio < 0.67:
+            cleveland_zone = 'central'
         else:
-            ap_position = 'anterior'
+            cleveland_zone = 'posterior'  # grafide alt (HI yakini)
         
-        # LAT'ta "Cleveland zone" yerine "AP position"
-        cleveland_zone = f"LAT_{ap_position}"
-        parker_ml_ratio = ap_ratio  # Lateral grafide bu "anterior-posterior" demek
-        
-        # Parker LAT (superior-inferior eksende vida konumu - LAT'ta da gecerli)
-        parker_intersect = line_line_intersection(
-            tuple(kp['neck_distal']), tuple(kp['screw_tip']),
-            tuple(kp['head_superior']), tuple(kp['head_inferior'])
-        )
-        
-        if parker_intersect:
-            sup_y = kp['head_superior'][1]
-            inf_y = kp['head_inferior'][1]
-            if abs(inf_y - sup_y) > 1:
-                parker_ap_ratio = (parker_intersect[1] - sup_y) / (inf_y - sup_y)
-            else:
-                parker_ap_ratio = 0.5
-        else:
-            parker_ap_ratio = 0.5
-            parker_intersect = (float(kp['screw_tip'][0]), float(kp['screw_tip'][1]))
+        # Parker LAT - S-I yon LAT'ta anlamsiz oldugu icin Parker AP'yi None birakiyoruz
+        # Eski kod backward compat icin tek deger dolduruyordu ama yanlislikla
+        parker_ap_ratio = None
+        parker_ml_ratio = None
+        parker_intersect = (float(kp['screw_tip'][0]), float(kp['screw_tip'][1]))
     
     parker_ratio = parker_ap_ratio if parker_ap_ratio is not None else 0.5
     if parker_intersect is None:

@@ -532,10 +532,11 @@ def export_xlsx():
             'AO Sinif (Preop)', 'AO Confidence', 'AO Manuel Duz.',
             'TAD-AP (mm)', 'TAD Frogleg/LAT (mm)', 'TAD Toplam (Baumgaertner, mm)',
             'calTAD-AP (Kuzyk, mm)', 'calTAD Toplam (mm)',
-            'NSA (derece)', 'Cleveland (AP)', 'Cleveland (Frogleg/LAT)',
+            'NSA (derece)',
+            'Cleveland AP (S/C/I)', 'Cleveland LAT (P/C/A)', 'Cleveland Zone 1-9',
             'Parker AP Oran (eski-bozuk)', 'Parker ML Oran (eski-bozuk)',
             'Parker AP S-I (0=inf, 1=sup)', 'Parker AP M-L (0=lat, 1=med)',
-            'Parker LAT S-I', 'Parker LAT M-L (0=HL, 1=HM)',
+            'Parker LAT A-P (0=ant, 1=post)',
             'Risk Skoru', 'Risk Kategori',
             'Keypoint Duz.',
             'Olusturan Doktor', 'Olusturma Tarihi'
@@ -566,8 +567,7 @@ def export_xlsx():
             'Parker ML (eski-bozuk)': [],
             'Parker AP S-I (duzeltilmis, 0=inf 1=sup)': [],
             'Parker AP M-L (duzeltilmis, 0=lat 1=med)': [],
-            'Parker LAT S-I (duzeltilmis)': [],
-            'Parker LAT M-L (duzeltilmis, 0=HL 1=HM)': [],
+            'Parker LAT A-P (duzeltilmis, 0=ant 1=post)': [],
         }
         stat_by_outcome = {}  # {outcome: {metric: [...]}}
         
@@ -606,6 +606,19 @@ def export_xlsx():
             if lat and lat.keypoints_manual_corrected:
                 kp_corrected_flag = (kp_corrected_flag + (', ' if kp_corrected_flag else '') + 'LAT')
             
+            # Cleveland 1-9 birlestirilmis zon hesabi (sadece AP+LAT birlikte varsa)
+            cleveland_zone_number = ''
+            ap_zone_clean = ap.cleveland_zone if ap else None
+            lat_zone_clean = lat.cleveland_zone if lat else None
+            if ap_zone_clean and lat_zone_clean:
+                try:
+                    from ai.geometrik_modul import combine_cleveland_zones
+                    cz = combine_cleveland_zones(ap_zone_clean, lat_zone_clean)
+                    if cz['zone_number']:
+                        cleveland_zone_number = f"Zone {cz['zone_number']}"
+                except Exception:
+                    cleveland_zone_number = ''
+            
             row = [
                 p.id,
                 p.age,
@@ -622,14 +635,14 @@ def export_xlsx():
                 _safe_round(cal_ap, 2),
                 _safe_round(cal_total, 2),
                 _safe_round(ap.nsa_deg, 1) if ap else '',
-                (ap.cleveland_zone if ap else ''),
-                (lat.cleveland_zone if lat else ''),
+                (ap_zone_clean or ''),
+                (lat_zone_clean or ''),
+                cleveland_zone_number,
                 _safe_round(ap.parker_ap_ratio, 3) if ap else '',
                 _safe_round(ap.parker_ml_ratio, 3) if ap else '',
                 _safe_round(ap.parker_si_corrected, 3) if ap else '',
                 _safe_round(ap.parker_ml_corrected, 3) if ap else '',
                 _safe_round(lat.parker_si_corrected, 3) if lat else '',
-                _safe_round(lat.parker_ml_corrected, 3) if lat else '',
                 (ap.risk_score if ap else ''),
                 (ap.risk_category if ap else ''),
                 kp_corrected_flag,
@@ -676,16 +689,15 @@ def export_xlsx():
             if ap and ap.parker_ml_corrected is not None:
                 stat_data['Parker AP M-L (duzeltilmis, 0=lat 1=med)'].append(ap.parker_ml_corrected)
                 stat_by_outcome[outc]['Parker AP M-L (duzeltilmis, 0=lat 1=med)'].append(ap.parker_ml_corrected)
+            # LAT'ta Parker S-I (vertikal eksen LAT'ta anterior-posterior yonu)
+            # LAT'ta Parker ML kolonu kaldirildi (anlamsizdi)
             if lat and lat.parker_si_corrected is not None:
-                stat_data['Parker LAT S-I (duzeltilmis)'].append(lat.parker_si_corrected)
-                stat_by_outcome[outc]['Parker LAT S-I (duzeltilmis)'].append(lat.parker_si_corrected)
-            if lat and lat.parker_ml_corrected is not None:
-                stat_data['Parker LAT M-L (duzeltilmis, 0=HL 1=HM)'].append(lat.parker_ml_corrected)
-                stat_by_outcome[outc]['Parker LAT M-L (duzeltilmis, 0=HL 1=HM)'].append(lat.parker_ml_corrected)
+                stat_data['Parker LAT A-P (duzeltilmis, 0=ant 1=post)'].append(lat.parker_si_corrected)
+                stat_by_outcome[outc]['Parker LAT A-P (duzeltilmis, 0=ant 1=post)'].append(lat.parker_si_corrected)
         
         # Kolon genislikleri (Hasta Verileri sayfasi) - 28 kolon
-        # ID Yas Cins Taraf Civi Sonuc AO_Sin Conf AO_Duz TAD_AP TAD_LAT TAD_Top calTAD_AP calTAD_Top NSA Cleve_AP Cleve_LAT P_AP_eski P_ML_eski P_A_AP P_B_AP P_A_LAT P_B_LAT Risk Risk_Kat KP_Duz Doktor Tarih
-        col_widths = [9, 6, 9, 7, 14, 18, 13, 11, 12, 12, 18, 22, 16, 18, 11, 14, 18, 14, 14, 13, 13, 14, 14, 10, 13, 13, 16, 14]
+        # ID Yas Cins Taraf Civi Sonuc AO_Sin Conf AO_Duz TAD_AP TAD_LAT TAD_Top calTAD_AP calTAD_Top NSA Cleve_AP Cleve_LAT Zone1-9 P_AP_eski P_ML_eski P_A_AP P_B_AP P_LAT_AP Risk Risk_Kat KP_Duz Doktor Tarih
+        col_widths = [9, 6, 9, 7, 14, 18, 13, 11, 12, 12, 18, 22, 16, 18, 11, 14, 14, 14, 14, 14, 13, 13, 18, 10, 13, 13, 16, 14]
         for i, w in enumerate(col_widths, 1):
             ws1.column_dimensions[get_column_letter(i)].width = w
         
@@ -703,74 +715,152 @@ def export_xlsx():
         ws2 = wb.create_sheet('Cleveland Dagilimi')
         ws2['A1'] = 'Cleveland Zon Dagilimi'
         ws2['A1'].font = Font(bold=True, size=14, color='1E40AF')
-        ws2['A2'] = 'Civi ucu pozisyonunun femur basinda yerlesimi (Cleveland & Bosworth zon sistemi)'
-        ws2['A2'].font = Font(italic=True, color='64748B', size=11)
+        ws2['A2'] = ('AP grafi: superior/central/inferior (3 sinif).  '
+                     'LAT grafi: anterior/central/posterior (3 sinif).  '
+                     'AP+LAT birlikte = Zone 1-9.')
+        ws2['A2'].font = Font(italic=True, color='64748B', size=10)
+        ws2.row_dimensions[2].height = 28
+        ws2['A2'].alignment = Alignment(wrap_text=True, vertical='top')
         
-        cleveland_ap = (db.session.query(
-                          PostopAnalysis.cleveland_zone, func.count(PostopAnalysis.id))
-                       .filter_by(view_type='AP')
-                       .group_by(PostopAnalysis.cleveland_zone).all())
-        cleveland_lat = (db.session.query(
-                           PostopAnalysis.cleveland_zone, func.count(PostopAnalysis.id))
-                        .filter_by(view_type='LAT')
-                        .group_by(PostopAnalysis.cleveland_zone).all())
-        
-        ap_dict = {(z or 'Belirsiz'): c for z, c in cleveland_ap}
-        lat_dict = {(z or 'Belirsiz'): c for z, c in cleveland_lat}
-        ap_total = sum(ap_dict.values()) or 1
-        lat_total = sum(lat_dict.values()) or 1
-        
+        # ---- AP grafi dagilimi (S/C/I) ----
         ws2.append([])
-        ws2.append(['Zon', 'AP Grafi (n)', 'AP (%)', 'Frogleg/LAT (n)', 'Frogleg/LAT (%)'])
-        hdr_row = ws2.max_row
-        for cell in ws2[hdr_row]:
+        ws2.append(['AP Grafi - Superior/Central/Inferior dagilimi'])
+        ws2.cell(row=ws2.max_row, column=1).font = Font(bold=True, size=12, color='1E40AF')
+        
+        cleveland_ap_raw = (db.session.query(
+                              PostopAnalysis.cleveland_zone, func.count(PostopAnalysis.id))
+                           .filter_by(view_type='AP')
+                           .group_by(PostopAnalysis.cleveland_zone).all())
+        ap_dict_raw = {(z or 'Belirsiz'): c for z, c in cleveland_ap_raw}
+        ap_total = sum(ap_dict_raw.values()) or 1
+        
+        ws2.append(['Zon (AP)', 'n', '%'])
+        hdr_row_ap = ws2.max_row
+        for cell in ws2[hdr_row_ap]:
             cell.font = header_font
             cell.fill = header_fill
             cell.alignment = header_align
             cell.border = border
         
-        all_zones = sorted(set(list(ap_dict.keys()) + list(lat_dict.keys())))
-        for zone in all_zones:
-            ap_n = ap_dict.get(zone, 0)
-            lat_n = lat_dict.get(zone, 0)
-            ws2.append([
-                zone,
-                ap_n,
-                f'{(ap_n / ap_total * 100):.1f}%' if ap_total else '0.0%',
-                lat_n,
-                f'{(lat_n / lat_total * 100):.1f}%' if lat_total else '0.0%',
-            ])
-        # Toplam satir
-        ws2.append([
-            'TOPLAM',
-            sum(ap_dict.values()),
-            '100.0%' if ap_dict else '-',
-            sum(lat_dict.values()),
-            '100.0%' if lat_dict else '-',
-        ])
-        total_row = ws2.max_row
-        for cell in ws2[total_row]:
+        for zone_key in ['superior', 'central', 'inferior', 'Belirsiz']:
+            if zone_key in ap_dict_raw:
+                n = ap_dict_raw[zone_key]
+                ws2.append([zone_key, n, f'{(n / ap_total * 100):.1f}%'])
+        # bilinmeyen formattaki eski kayitlar
+        for zone_key, n in ap_dict_raw.items():
+            if zone_key not in ['superior', 'central', 'inferior', 'Belirsiz']:
+                ws2.append([zone_key, n, f'{(n / ap_total * 100):.1f}%'])
+        ws2.append(['TOPLAM', sum(ap_dict_raw.values()), '100.0%' if ap_dict_raw else '-'])
+        total_row_ap = ws2.max_row
+        for cell in ws2[total_row_ap]:
             cell.font = Font(bold=True)
             cell.fill = PatternFill('solid', fgColor='E0E7FF')
         
-        # Veri satirlarina border
-        for row_idx in range(hdr_row + 1, ws2.max_row + 1):
-            for col_idx in range(1, 6):
+        for row_idx in range(hdr_row_ap + 1, ws2.max_row + 1):
+            for col_idx in range(1, 4):
                 ws2.cell(row=row_idx, column=col_idx).border = border
         
-        for col_letter, w in [('A', 26), ('B', 16), ('C', 12), ('D', 18), ('E', 16)]:
-            ws2.column_dimensions[col_letter].width = w
+        # ---- LAT grafi dagilimi (P/C/A) ----
+        ws2.append([])
+        ws2.append([])
+        ws2.append(['LAT Grafi - Anterior/Central/Posterior dagilimi'])
+        ws2.cell(row=ws2.max_row, column=1).font = Font(bold=True, size=12, color='1E40AF')
         
-        # ============ Sag/sol kalca dagilimi (Cleveland AP icin) ============
+        cleveland_lat_raw = (db.session.query(
+                                PostopAnalysis.cleveland_zone, func.count(PostopAnalysis.id))
+                            .filter_by(view_type='LAT')
+                            .group_by(PostopAnalysis.cleveland_zone).all())
+        lat_dict_raw = {(z or 'Belirsiz'): c for z, c in cleveland_lat_raw}
+        lat_total = sum(lat_dict_raw.values()) or 1
+        
+        ws2.append(['Zon (LAT)', 'n', '%'])
+        hdr_row_lat = ws2.max_row
+        for cell in ws2[hdr_row_lat]:
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = header_align
+            cell.border = border
+        
+        for zone_key in ['anterior', 'central', 'posterior', 'Belirsiz']:
+            if zone_key in lat_dict_raw:
+                n = lat_dict_raw[zone_key]
+                ws2.append([zone_key, n, f'{(n / lat_total * 100):.1f}%'])
+        for zone_key, n in lat_dict_raw.items():
+            if zone_key not in ['anterior', 'central', 'posterior', 'Belirsiz']:
+                ws2.append([zone_key, n, f'{(n / lat_total * 100):.1f}%'])
+        ws2.append(['TOPLAM', sum(lat_dict_raw.values()), '100.0%' if lat_dict_raw else '-'])
+        total_row_lat = ws2.max_row
+        for cell in ws2[total_row_lat]:
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill('solid', fgColor='E0E7FF')
+        
+        for row_idx in range(hdr_row_lat + 1, ws2.max_row + 1):
+            for col_idx in range(1, 4):
+                ws2.cell(row=row_idx, column=col_idx).border = border
+        
+        # ---- Birlestirilmis Zone 1-9 dagilimi ----
         ws2.append([])
         ws2.append([])
-        ws2.append(['SAG vs SOL KALCA - Cleveland AP Dagilimi (taraf kontrolu)'])
-        side_title_row = ws2.max_row
-        ws2.cell(row=side_title_row, column=1).font = Font(bold=True, size=12, color='1E40AF')
-        ws2.append(['(Eger sag/sol arasi medial-lateral dagilim simetrikse keypoint isaretleme dogru calisiyor demektir)'])
+        ws2.append(['Cleveland Zone 1-9 Dagilimi (AP + LAT birlikte mevcut olan hastalar)'])
+        ws2.cell(row=ws2.max_row, column=1).font = Font(bold=True, size=12, color='1E40AF')
+        ws2.append(['Zone 5 = central-central (ideal). Zone 8 = inferior-central (en guvenli). Zone 1-3 = superior (cut-out riski).'])
         ws2.cell(row=ws2.max_row, column=1).font = Font(italic=True, color='64748B', size=10)
         
-        # Sag ve sol kalca icin ayri Cleveland sayimi
+        # Vaka basina Zone 1-9 sayimi
+        from ai.geometrik_modul import combine_cleveland_zones as _combine_cz
+        zone_9_counter = {i: 0 for i in range(1, 10)}
+        zone_9_labels = {
+            1: 'Superior - Posterior', 2: 'Superior - Central', 3: 'Superior - Anterior',
+            4: 'Central - Posterior', 5: 'Central - Central (IDEAL)', 6: 'Central - Anterior',
+            7: 'Inferior - Posterior', 8: 'Inferior - Central (GUVENLI)', 9: 'Inferior - Anterior',
+        }
+        combined_total = 0
+        for p in Patient.query.all():
+            ap_ = p.postop_analyses.filter_by(view_type='AP').first()
+            lat_ = p.postop_analyses.filter_by(view_type='LAT').first()
+            if ap_ and lat_ and ap_.cleveland_zone and lat_.cleveland_zone:
+                cz = _combine_cz(ap_.cleveland_zone, lat_.cleveland_zone)
+                if cz['zone_number']:
+                    zone_9_counter[cz['zone_number']] += 1
+                    combined_total += 1
+        
+        ws2.append(['Zone', 'Aciklama', 'n', '%'])
+        hdr_row_z9 = ws2.max_row
+        for cell in ws2[hdr_row_z9]:
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = header_align
+            cell.border = border
+        
+        denom = combined_total or 1
+        for zn in range(1, 10):
+            n = zone_9_counter[zn]
+            ws2.append([
+                f'Zone {zn}', zone_9_labels[zn], n,
+                f'{(n / denom * 100):.1f}%' if combined_total else '-',
+            ])
+        ws2.append(['TOPLAM', '', combined_total, '100.0%' if combined_total else '-'])
+        total_row_z9 = ws2.max_row
+        for cell in ws2[total_row_z9]:
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill('solid', fgColor='E0E7FF')
+        
+        for row_idx in range(hdr_row_z9 + 1, ws2.max_row + 1):
+            for col_idx in range(1, 5):
+                ws2.cell(row=row_idx, column=col_idx).border = border
+        
+        for col_letter, w in [('A', 24), ('B', 32), ('C', 10), ('D', 10), ('E', 10)]:
+            ws2.column_dimensions[col_letter].width = w
+        
+        # ============ Sag/sol kalca dagilimi (Cleveland AP icin - keypoint kontrolu) ============
+        ws2.append([])
+        ws2.append([])
+        ws2.append(['SAG vs SOL KALCA - Cleveland AP Dagilimi (taraf-konvansiyon kontrolu)'])
+        side_title_row = ws2.max_row
+        ws2.cell(row=side_title_row, column=1).font = Font(bold=True, size=12, color='1E40AF')
+        ws2.append(['Sag ve sol kalca arasinda S/C/I dagilimi simetrikse keypoint isaretleme dogru calisiyor demektir'])
+        ws2.cell(row=ws2.max_row, column=1).font = Font(italic=True, color='64748B', size=10)
+        
         from models import Patient as _Patient
         cleveland_right = (db.session.query(
                               PostopAnalysis.cleveland_zone, func.count(PostopAnalysis.id))
@@ -789,7 +879,7 @@ def export_xlsx():
         left_total = sum(left_dict.values()) or 1
         
         ws2.append([])
-        ws2.append(['Zon', 'Sag Kalca (n)', 'Sag (%)', 'Sol Kalca (n)', 'Sol (%)'])
+        ws2.append(['Zon (AP)', 'Sag Kalca (n)', 'Sag (%)', 'Sol Kalca (n)', 'Sol (%)'])
         side_hdr_row = ws2.max_row
         for cell in ws2[side_hdr_row]:
             cell.font = header_font
@@ -797,7 +887,7 @@ def export_xlsx():
             cell.alignment = header_align
             cell.border = border
         
-        side_zones = sorted(set(list(right_dict.keys()) + list(left_dict.keys())))
+        side_zones = ['superior', 'central', 'inferior']
         for zone in side_zones:
             r_n = right_dict.get(zone, 0)
             l_n = left_dict.get(zone, 0)
@@ -807,6 +897,17 @@ def export_xlsx():
                 l_n,
                 f'{(l_n / left_total * 100):.1f}%' if left_total else '0.0%',
             ])
+        # bilinmeyen formattaki kayitlar
+        for zone in list(right_dict.keys()) + list(left_dict.keys()):
+            if zone not in side_zones and zone not in [r[0] for r in ws2.iter_rows(min_row=side_hdr_row+1, values_only=True) if r[0]]:
+                r_n = right_dict.get(zone, 0)
+                l_n = left_dict.get(zone, 0)
+                ws2.append([
+                    zone, r_n,
+                    f'{(r_n / right_total * 100):.1f}%' if right_total else '0.0%',
+                    l_n,
+                    f'{(l_n / left_total * 100):.1f}%' if left_total else '0.0%',
+                ])
         ws2.append([
             'TOPLAM',
             sum(right_dict.values()),
@@ -819,7 +920,6 @@ def export_xlsx():
             cell.font = Font(bold=True)
             cell.fill = PatternFill('solid', fgColor='E0E7FF')
         
-        # Tum yeni satirlara border
         for row_idx in range(side_hdr_row + 1, ws2.max_row + 1):
             for col_idx in range(1, 6):
                 ws2.cell(row=row_idx, column=col_idx).border = border

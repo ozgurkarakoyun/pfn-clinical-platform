@@ -428,7 +428,23 @@ def combined_tad(patient_id):
             'risk_threshold_mm': None,
             'over_threshold': None,
             'caltad_over_threshold': None,
+            # Cleveland 1-9 zon (AP+LAT birlestirilmis)
+            'cleveland_ap': ap.cleveland_zone if ap else None,
+            'cleveland_lat': lat.cleveland_zone if lat else None,
+            'cleveland_zone_number': None,
+            'cleveland_zone_label': None,
+            'cleveland_clinical': None,
         }
+        
+        # Cleveland 1-9 hesabi: SADECE iki view birlikteyse
+        if ap and lat and ap.cleveland_zone and lat.cleveland_zone:
+            from ai.geometrik_modul import combine_cleveland_zones
+            cz = combine_cleveland_zones(ap.cleveland_zone, lat.cleveland_zone)
+            result.update({
+                'cleveland_zone_number': cz['zone_number'],
+                'cleveland_zone_label': cz['zone_label'],
+                'cleveland_clinical': cz['clinical'],
+            })
         
         if ap and lat and ap.tad_ap_mm is not None and lat.tad_lat_mm is not None:
             total = ap.tad_ap_mm + lat.tad_lat_mm
@@ -596,6 +612,94 @@ def recompute_all_parker():
                 analysis.parker_si_corrected = parker_result['parker_si']
                 analysis.parker_ml_corrected = parker_result['parker_ml']
                 analysis.parker_screw_center = parker_result['screw_center']
+                processed += 1
+                
+            except Exception as e:
+                errors.append({'analysis_id': analysis.id, 'error': str(e)[:200]})
+        
+        db.session.commit()
+        
+        return jsonify({
+            'success': True,
+            'processed': processed,
+            'skipped': skipped,
+            'total_analyses': len(all_analyses),
+            'errors': errors[:20],
+            'error_count': len(errors),
+        })
+        
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
+@postop_bp.route('/recompute-all-cleveland', methods=['POST'])
+def recompute_all_cleveland():
+    """
+    Tum postop analizler uzerinde DOGRU Cleveland zonunu yeniden hesapla.
+    SADECE ADMIN.
+    
+    Eski kod 3x3 zon yaziyordu (superior_central, superior_medial vb.) - YANLISTI.
+    Yeni:
+      AP grafide sadece: 'superior', 'central', 'inferior' (3 sinif, S-I yonu)
+      LAT grafide sadece: 'anterior', 'central', 'posterior' (3 sinif, A-P yonu)
+    
+    Birlestirilmis Zone 1-9 ayri olarak Excel'de gosterilir, DB'de saklanmaz
+    (her zaman AP+LAT'tan canli hesaplanir).
+    """
+    if session.get('role') != 'admin':
+        return jsonify({'error': 'Admin yetkisi gerekli'}), 403
+    
+    try:
+        all_analyses = PostopAnalysis.query.all()
+        
+        processed = 0
+        skipped = 0
+        errors = []
+        
+        for analysis in all_analyses:
+            try:
+                kp_data = analysis.keypoints
+                if not kp_data:
+                    skipped += 1
+                    continue
+                
+                required = ['head_superior', 'head_inferior', 'screw_tip']
+                if any(n not in kp_data or not kp_data[n] for n in required):
+                    skipped += 1
+                    continue
+                
+                hs = kp_data['head_superior']
+                hi = kp_data['head_inferior']
+                st = kp_data['screw_tip']
+                
+                # Y ekseni hesabi (her iki view icin de y ekseninden)
+                y_range = float(hi[1]) - float(hs[1])
+                if abs(y_range) < 1:
+                    skipped += 1
+                    continue
+                y_ratio = (float(st[1]) - float(hs[1])) / y_range
+                
+                # View type'a gore etiket
+                if analysis.view_type == 'AP':
+                    if y_ratio < 0.33:
+                        new_zone = 'superior'
+                    elif y_ratio < 0.67:
+                        new_zone = 'central'
+                    else:
+                        new_zone = 'inferior'
+                else:  # LAT
+                    # LAT'ta y kucuk = anterior (ust), y buyuk = posterior (alt)
+                    if y_ratio < 0.33:
+                        new_zone = 'anterior'
+                    elif y_ratio < 0.67:
+                        new_zone = 'central'
+                    else:
+                        new_zone = 'posterior'
+                
+                analysis.cleveland_zone = new_zone
                 processed += 1
                 
             except Exception as e:

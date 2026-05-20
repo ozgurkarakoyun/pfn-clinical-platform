@@ -16,6 +16,7 @@
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button id="bulkCaltadBtn" class="btn" style="background:#f97316;color:white" onclick="recomputeAllCaltad()">⚡ Tum AP'lerde calTAD Hesapla</button>
       <button id="bulkParkerBtn" class="btn" style="background:#9333ea;color:white" onclick="recomputeAllParker()">⚡ Parker'i Yeniden Hesapla (Duzeltilmis)</button>
+      <button id="bulkClevelandBtn" class="btn" style="background:#0891b2;color:white" onclick="recomputeAllCleveland()">⚡ Cleveland Zonu Yeniden Hesapla</button>
       <a href="/api/patients/export-xlsx" class="btn btn-success" download>📊 Excel indir (istatistiklerle)</a>
       <a href="/api/patients/export-csv" class="btn btn-secondary" download>📥 CSV indir</a>
       <a href="/" class="btn btn-primary">+ Yeni Hasta</a>
@@ -177,6 +178,44 @@ function getOutcomeLabel(o) {
 ['sideFilter', 'sexFilter', 'outcomeFilter', 'nailFilter', 'correctionFilter'].forEach(id => {
   document.getElementById(id).addEventListener('change', loadPatients);
 });
+
+async function recomputeAllCleveland() {
+  const btn = document.getElementById('bulkClevelandBtn');
+  if (!confirm('Tum postop analizler icin DOGRU Cleveland zonu yeniden hesaplanacak.\n\nEski 3x3 zonlar (superior_central, superior_medial vb.) silinerek dogru tek-eksenli zonlara cevrilecek:\n  AP grafilerde: superior / central / inferior\n  LAT grafilerde: anterior / central / posterior\n\nDevam edilsin mi?')) {
+    return;
+  }
+  
+  const originalText = btn.textContent;
+  btn.disabled = true;
+  btn.style.opacity = '0.6';
+  btn.textContent = '⏳ Cleveland hesaplaniyor...';
+  
+  try {
+    const res = await fetch('/api/postop/recompute-all-cleveland', {method: 'POST'});
+    const data = await res.json();
+    
+    if (data.success) {
+      let msg = `✓ Cleveland zon hesaplama tamamlandi:\n\n`;
+      msg += `   Islenen: ${data.processed} analiz (AP + LAT)\n`;
+      msg += `   Atlanan: ${data.skipped} (keypoint eksik)\n`;
+      msg += `   Toplam: ${data.total_analyses}\n`;
+      if (data.error_count > 0) {
+        msg += `   Hata: ${data.error_count}\n`;
+      }
+      msg += `\nExcel'i tekrar indirin - dogru Cleveland zonlari ve Zone 1-9 dagilimi gelecek.`;
+      alert(msg);
+      loadPatients();
+    } else {
+      alert('Hata: ' + (data.error || 'Bilinmeyen'));
+    }
+  } catch (e) {
+    alert('Baglanti hatasi: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.style.opacity = '1';
+    btn.textContent = originalText;
+  }
+}
 
 async function recomputeAllParker() {
   const btn = document.getElementById('bulkParkerBtn');
