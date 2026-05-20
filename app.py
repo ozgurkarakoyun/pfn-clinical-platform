@@ -81,6 +81,10 @@ def _ensure_tables():
                     # calTAD kolonlari (Kuzyk 2012)
                     "ALTER TABLE postop_analyses ADD COLUMN IF NOT EXISTS caltad_ap_mm DOUBLE PRECISION",
                     "ALTER TABLE postop_analyses ADD COLUMN IF NOT EXISTS caltad_apex_point JSON",
+                    # Dogru Parker kolonlari (Parker 1992 - vida MERKEZI)
+                    "ALTER TABLE postop_analyses ADD COLUMN IF NOT EXISTS parker_si_corrected DOUBLE PRECISION",
+                    "ALTER TABLE postop_analyses ADD COLUMN IF NOT EXISTS parker_ml_corrected DOUBLE PRECISION",
+                    "ALTER TABLE postop_analyses ADD COLUMN IF NOT EXISTS parker_screw_center JSON",
                     # image_filename'i nullable yap (manuel-only icin)
                     "ALTER TABLE preop_analyses ALTER COLUMN image_filename DROP NOT NULL",
                     "ALTER TABLE postop_analyses ALTER COLUMN image_filename DROP NOT NULL",

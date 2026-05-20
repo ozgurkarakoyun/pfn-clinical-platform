@@ -533,7 +533,9 @@ def export_xlsx():
             'TAD-AP (mm)', 'TAD Frogleg/LAT (mm)', 'TAD Toplam (Baumgaertner, mm)',
             'calTAD-AP (Kuzyk, mm)', 'calTAD Toplam (mm)',
             'NSA (derece)', 'Cleveland (AP)', 'Cleveland (Frogleg/LAT)',
-            'Parker AP Oran', 'Parker ML Oran',
+            'Parker AP Oran (eski-bozuk)', 'Parker ML Oran (eski-bozuk)',
+            'Parker AP S-I (0=inf, 1=sup)', 'Parker AP M-L (0=lat, 1=med)',
+            'Parker LAT S-I', 'Parker LAT M-L (0=HL, 1=HM)',
             'Risk Skoru', 'Risk Kategori',
             'Keypoint Duz.',
             'Olusturan Doktor', 'Olusturma Tarihi'
@@ -560,8 +562,12 @@ def export_xlsx():
             'calTAD-AP (mm)': [],
             'calTAD Toplam (mm)': [],
             'NSA (derece)': [],
-            'Parker AP': [],
-            'Parker ML': [],
+            'Parker AP (eski-bozuk)': [],
+            'Parker ML (eski-bozuk)': [],
+            'Parker AP S-I (duzeltilmis, 0=inf 1=sup)': [],
+            'Parker AP M-L (duzeltilmis, 0=lat 1=med)': [],
+            'Parker LAT S-I (duzeltilmis)': [],
+            'Parker LAT M-L (duzeltilmis, 0=HL 1=HM)': [],
         }
         stat_by_outcome = {}  # {outcome: {metric: [...]}}
         
@@ -620,6 +626,10 @@ def export_xlsx():
                 (lat.cleveland_zone if lat else ''),
                 _safe_round(ap.parker_ap_ratio, 3) if ap else '',
                 _safe_round(ap.parker_ml_ratio, 3) if ap else '',
+                _safe_round(ap.parker_si_corrected, 3) if ap else '',
+                _safe_round(ap.parker_ml_corrected, 3) if ap else '',
+                _safe_round(lat.parker_si_corrected, 3) if lat else '',
+                _safe_round(lat.parker_ml_corrected, 3) if lat else '',
                 (ap.risk_score if ap else ''),
                 (ap.risk_category if ap else ''),
                 kp_corrected_flag,
@@ -655,14 +665,27 @@ def export_xlsx():
                 stat_data['NSA (derece)'].append(ap.nsa_deg)
                 stat_by_outcome[outc]['NSA (derece)'].append(ap.nsa_deg)
             if ap and ap.parker_ap_ratio is not None:
-                stat_data['Parker AP'].append(ap.parker_ap_ratio)
-                stat_by_outcome[outc]['Parker AP'].append(ap.parker_ap_ratio)
+                stat_data['Parker AP (eski-bozuk)'].append(ap.parker_ap_ratio)
+                stat_by_outcome[outc]['Parker AP (eski-bozuk)'].append(ap.parker_ap_ratio)
             if ap and ap.parker_ml_ratio is not None:
-                stat_data['Parker ML'].append(ap.parker_ml_ratio)
-                stat_by_outcome[outc]['Parker ML'].append(ap.parker_ml_ratio)
+                stat_data['Parker ML (eski-bozuk)'].append(ap.parker_ml_ratio)
+                stat_by_outcome[outc]['Parker ML (eski-bozuk)'].append(ap.parker_ml_ratio)
+            if ap and ap.parker_si_corrected is not None:
+                stat_data['Parker AP S-I (duzeltilmis, 0=inf 1=sup)'].append(ap.parker_si_corrected)
+                stat_by_outcome[outc]['Parker AP S-I (duzeltilmis, 0=inf 1=sup)'].append(ap.parker_si_corrected)
+            if ap and ap.parker_ml_corrected is not None:
+                stat_data['Parker AP M-L (duzeltilmis, 0=lat 1=med)'].append(ap.parker_ml_corrected)
+                stat_by_outcome[outc]['Parker AP M-L (duzeltilmis, 0=lat 1=med)'].append(ap.parker_ml_corrected)
+            if lat and lat.parker_si_corrected is not None:
+                stat_data['Parker LAT S-I (duzeltilmis)'].append(lat.parker_si_corrected)
+                stat_by_outcome[outc]['Parker LAT S-I (duzeltilmis)'].append(lat.parker_si_corrected)
+            if lat and lat.parker_ml_corrected is not None:
+                stat_data['Parker LAT M-L (duzeltilmis, 0=HL 1=HM)'].append(lat.parker_ml_corrected)
+                stat_by_outcome[outc]['Parker LAT M-L (duzeltilmis, 0=HL 1=HM)'].append(lat.parker_ml_corrected)
         
-        # Kolon genislikleri (Hasta Verileri sayfasi) - 24 kolon (calTAD AP ve Toplam dahil)
-        col_widths = [9, 6, 9, 7, 14, 18, 13, 11, 12, 12, 18, 22, 16, 18, 11, 14, 18, 12, 12, 10, 13, 13, 16, 14]
+        # Kolon genislikleri (Hasta Verileri sayfasi) - 28 kolon
+        # ID Yas Cins Taraf Civi Sonuc AO_Sin Conf AO_Duz TAD_AP TAD_LAT TAD_Top calTAD_AP calTAD_Top NSA Cleve_AP Cleve_LAT P_AP_eski P_ML_eski P_A_AP P_B_AP P_A_LAT P_B_LAT Risk Risk_Kat KP_Duz Doktor Tarih
+        col_widths = [9, 6, 9, 7, 14, 18, 13, 11, 12, 12, 18, 22, 16, 18, 11, 14, 18, 14, 14, 13, 13, 14, 14, 10, 13, 13, 16, 14]
         for i, w in enumerate(col_widths, 1):
             ws1.column_dimensions[get_column_letter(i)].width = w
         
@@ -737,6 +760,69 @@ def export_xlsx():
         
         for col_letter, w in [('A', 26), ('B', 16), ('C', 12), ('D', 18), ('E', 16)]:
             ws2.column_dimensions[col_letter].width = w
+        
+        # ============ Sag/sol kalca dagilimi (Cleveland AP icin) ============
+        ws2.append([])
+        ws2.append([])
+        ws2.append(['SAG vs SOL KALCA - Cleveland AP Dagilimi (taraf kontrolu)'])
+        side_title_row = ws2.max_row
+        ws2.cell(row=side_title_row, column=1).font = Font(bold=True, size=12, color='1E40AF')
+        ws2.append(['(Eger sag/sol arasi medial-lateral dagilim simetrikse keypoint isaretleme dogru calisiyor demektir)'])
+        ws2.cell(row=ws2.max_row, column=1).font = Font(italic=True, color='64748B', size=10)
+        
+        # Sag ve sol kalca icin ayri Cleveland sayimi
+        from models import Patient as _Patient
+        cleveland_right = (db.session.query(
+                              PostopAnalysis.cleveland_zone, func.count(PostopAnalysis.id))
+                          .join(_Patient, PostopAnalysis.patient_id == _Patient.id)
+                          .filter(PostopAnalysis.view_type == 'AP', _Patient.side == 'right')
+                          .group_by(PostopAnalysis.cleveland_zone).all())
+        cleveland_left = (db.session.query(
+                             PostopAnalysis.cleveland_zone, func.count(PostopAnalysis.id))
+                         .join(_Patient, PostopAnalysis.patient_id == _Patient.id)
+                         .filter(PostopAnalysis.view_type == 'AP', _Patient.side == 'left')
+                         .group_by(PostopAnalysis.cleveland_zone).all())
+        
+        right_dict = {(z or 'Belirsiz'): c for z, c in cleveland_right}
+        left_dict = {(z or 'Belirsiz'): c for z, c in cleveland_left}
+        right_total = sum(right_dict.values()) or 1
+        left_total = sum(left_dict.values()) or 1
+        
+        ws2.append([])
+        ws2.append(['Zon', 'Sag Kalca (n)', 'Sag (%)', 'Sol Kalca (n)', 'Sol (%)'])
+        side_hdr_row = ws2.max_row
+        for cell in ws2[side_hdr_row]:
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = header_align
+            cell.border = border
+        
+        side_zones = sorted(set(list(right_dict.keys()) + list(left_dict.keys())))
+        for zone in side_zones:
+            r_n = right_dict.get(zone, 0)
+            l_n = left_dict.get(zone, 0)
+            ws2.append([
+                zone, r_n,
+                f'{(r_n / right_total * 100):.1f}%' if right_total else '0.0%',
+                l_n,
+                f'{(l_n / left_total * 100):.1f}%' if left_total else '0.0%',
+            ])
+        ws2.append([
+            'TOPLAM',
+            sum(right_dict.values()),
+            '100.0%' if right_dict else '-',
+            sum(left_dict.values()),
+            '100.0%' if left_dict else '-',
+        ])
+        side_total_row = ws2.max_row
+        for cell in ws2[side_total_row]:
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill('solid', fgColor='E0E7FF')
+        
+        # Tum yeni satirlara border
+        for row_idx in range(side_hdr_row + 1, ws2.max_row + 1):
+            for col_idx in range(1, 6):
+                ws2.cell(row=row_idx, column=col_idx).border = border
         
         # ========== SAYFA 3: Istatistikler ==========
         ws3 = wb.create_sheet('Istatistikler')

@@ -164,6 +164,13 @@ class PostopAnalysis(db.Model):
     caltad_ap_mm = db.Column(db.Float, nullable=True)
     caltad_apex_point = db.Column(db.JSON, nullable=True)  # [x, y] piksel
     
+    # Dogru Parker (Parker 1992 orijinal) - vida MERKEZI uzerinden
+    # AP view'da: parker_si_corrected (0=inf, 1=sup), parker_ml_corrected (0=lat, 1=med)
+    # LAT view'da: parker_si_corrected (vertikal ref), parker_ml_corrected (horizontal, klinik konvansiyona gore P-A)
+    parker_si_corrected = db.Column(db.Float, nullable=True)
+    parker_ml_corrected = db.Column(db.Float, nullable=True)
+    parker_screw_center = db.Column(db.JSON, nullable=True)  # vida merkezi [x, y]
+    
     risk_score = db.Column(db.Integer, nullable=True)
     risk_category = db.Column(db.String(20), nullable=True)
     risk_factors = db.Column(db.JSON, nullable=True)
@@ -207,6 +214,9 @@ class PostopAnalysis(db.Model):
             'femur_head_diameter_mm': self.femur_head_diameter_mm,
             'caltad_ap_mm': self.caltad_ap_mm,
             'caltad_apex_point': self.caltad_apex_point,
+            'parker_si_corrected': self.parker_si_corrected,
+            'parker_ml_corrected': self.parker_ml_corrected,
+            'parker_screw_center': self.parker_screw_center,
             'risk_score': self.risk_score,
             'risk_category': self.risk_category,
             'risk_factors': self.risk_factors,

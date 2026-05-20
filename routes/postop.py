@@ -242,6 +242,9 @@ def analyze_postop(patient_id):
             femur_head_diameter_mm=params.get('femur_head_diameter_measured_mm'),
             caltad_ap_mm=params.get('calTAD_AP_mm') if view_type == 'AP' else None,
             caltad_apex_point=params.get('calTAD_apex_point') if view_type == 'AP' else None,
+            parker_si_corrected=params.get('Parker_SI_corrected'),
+            parker_ml_corrected=params.get('Parker_ML_corrected'),
+            parker_screw_center=params.get('Parker_screw_center'),
             risk_score=risk.get('risk_score'),
             risk_category=risk.get('category'),
             risk_factors=risk.get('risk_factors', []),
@@ -313,6 +316,11 @@ def recalculate(analysis_id):
             analysis.caltad_apex_point = params.get('calTAD_apex_point')
         else:
             analysis.tad_lat_mm = params.get('TAD_AP_mm')
+        
+        # Dogru Parker hem AP hem LAT'ta hesaplanir (vida MERKEZI uzerinden)
+        analysis.parker_si_corrected = params.get('Parker_SI_corrected')
+        analysis.parker_ml_corrected = params.get('Parker_ML_corrected')
+        analysis.parker_screw_center = params.get('Parker_screw_center')
         
         analysis.nsa_deg = params.get('NSA_deg')
         analysis.cleveland_zone = params.get('Cleveland_zone')
@@ -522,6 +530,85 @@ def recompute_all_caltad():
             'skipped': skipped,
             'total_ap_analyses': len(ap_analyses),
             'errors': errors[:20],  # ilk 20 hata yeterli
+            'error_count': len(errors),
+        })
+        
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
+@postop_bp.route('/recompute-all-parker', methods=['POST'])
+def recompute_all_parker():
+    """
+    Tum postop analizler (AP + LAT) uzerinde dogru Parker'i yeniden hesapla.
+    SADECE ADMIN.
+    
+    Eski parker_ap_ratio ve parker_ml_ratio kolonlari DEGISTIRILMEZ - korunuyor.
+    Yeni parker_a_corrected ve parker_b_corrected kolonlari doldurulur/guncellenir.
+    
+    Eski formul: vida ekseninin vertikal baz aksiyla kesisimi (yanlis)
+    Yeni formul: vida ekseninin femur basi cemberini terk ettigi nokta (Parker 1992)
+    
+    Geri donus: {processed, skipped, errors}
+    """
+    if session.get('role') != 'admin':
+        return jsonify({'error': 'Admin yetkisi gerekli'}), 403
+    
+    try:
+        from ai.geometrik_modul import compute_parker_ratios
+        
+        all_analyses = PostopAnalysis.query.all()
+        
+        processed = 0
+        skipped = 0
+        errors = []
+        
+        for analysis in all_analyses:
+            try:
+                kp_data = analysis.keypoints
+                if not kp_data:
+                    skipped += 1
+                    continue
+                
+                required = ['head_center', 'head_superior', 'head_inferior',
+                            'head_medial', 'head_lateral', 'screw_tip', 'neck_distal']
+                missing = [n for n in required if n not in kp_data or not kp_data[n]]
+                if missing:
+                    skipped += 1
+                    continue
+                
+                # Normalize keypoint formatini
+                keypoints_dict = {}
+                for name, kp in kp_data.items():
+                    if isinstance(kp, (list, tuple)) and len(kp) == 2:
+                        keypoints_dict[name] = (float(kp[0]), float(kp[1]))
+                
+                # Dogru Parker hesabi (vida MERKEZI uzerinden, view-aware)
+                parker_result = compute_parker_ratios(keypoints_dict, view_type=analysis.view_type)
+                
+                if parker_result['parker_si'] is None:
+                    skipped += 1
+                    continue
+                
+                analysis.parker_si_corrected = parker_result['parker_si']
+                analysis.parker_ml_corrected = parker_result['parker_ml']
+                analysis.parker_screw_center = parker_result['screw_center']
+                processed += 1
+                
+            except Exception as e:
+                errors.append({'analysis_id': analysis.id, 'error': str(e)[:200]})
+        
+        db.session.commit()
+        
+        return jsonify({
+            'success': True,
+            'processed': processed,
+            'skipped': skipped,
+            'total_analyses': len(all_analyses),
+            'errors': errors[:20],
             'error_count': len(errors),
         })
         

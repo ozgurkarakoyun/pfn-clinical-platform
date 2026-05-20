@@ -114,6 +114,89 @@ def compute_apex_caltad(keypoints):
     return (float(cal_ref[0]), float(cal_ref[1])), x_cal_pixel, diameter_pixel, 'calcar_parallel'
 
 
+def compute_parker_ratios(keypoints, view_type='AP'):
+    """
+    Parker ratio (Parker 1992 orijinal tanim).
+    
+    Vidanin femur basi icindeki ORTA NOKTASI uzerinden hesaplanir, vida cikis noktasi degil.
+    Vida merkezi: vida ekseninin baz icinden gecen iki kesisim noktasinin tam ortasi.
+    Geometrik ozellik: bu nokta her zaman head_center'in vida ekseni uzerine projeksiyonudur
+    (chord perpendicular bisector property).
+    
+    AP grafide:
+      Parker_SI = (HI_y - center_y) / (HI_y - HS_y)
+        0 = inferior, 1 = superior, 0.5 = central
+        Yuksek deger = cut-out riski yuksek (superior pozisyon)
+      Parker_ML = (center_x - HL_x) / (HM_x - HL_x)
+        0 = lateral, 1 = medial, 0.5 = central
+    
+    LAT grafide:
+      Parker_SI: AP ile ayni (vertikal konum)
+      Parker_ML: horizontal eksen LAT'ta anterior-posterior yonune denk gelir
+        Konvansiyon: head_lateral genelde posterior, head_medial anterior tarafa karsilik gelir
+        0 = posterior, 1 = anterior (klinik konvansiyon)
+    
+    Geri donus: dict {
+        'parker_si': float,
+        'parker_ml': float,
+        'screw_center': [x, y],  # vida merkezi koordinatlari
+    }
+    Hata durumunda tum alanlar None.
+    """
+    try:
+        screw_tip = np.array(keypoints['screw_tip'], dtype=float)
+        neck_distal = np.array(keypoints['neck_distal'], dtype=float)
+        head_center = np.array(keypoints['head_center'], dtype=float)
+        head_sup = np.array(keypoints['head_superior'], dtype=float)
+        head_inf = np.array(keypoints['head_inferior'], dtype=float)
+        head_med = np.array(keypoints['head_medial'], dtype=float)
+        head_lat = np.array(keypoints['head_lateral'], dtype=float)
+    except (KeyError, TypeError, ValueError):
+        return {'parker_si': None, 'parker_ml': None, 'screw_center': None}
+    
+    # Vida ekseni yonu (ND -> ST, sonra ileriye uzanir)
+    screw_axis = screw_tip - neck_distal
+    axis_len = np.linalg.norm(screw_axis)
+    if axis_len < 1e-6:
+        return {'parker_si': None, 'parker_ml': None, 'screw_center': None}
+    d = screw_axis / axis_len
+    
+    # VIDA MERKEZI = head_center'in vida ekseni uzerine projeksiyonu
+    # Bu nokta her zaman vida ekseninin baz cemberi icinden gectigi iki noktanin tam ortasidir
+    # (chord midpoint = circle_center'in chord uzerine projeksiyonu)
+    t_proj = float(np.dot(head_center - neck_distal, d))
+    screw_center = neck_distal + t_proj * d
+    
+    # Parker SI (superior-inferior): inferior'dan ölç, 0=inf, 1=sup (Parker 1992 tanim)
+    sup_y, inf_y = head_sup[1], head_inf[1]
+    if abs(inf_y - sup_y) > 1e-3:
+        # (HI_y - center_y) / (HI_y - HS_y)
+        # center_y = HI_y ise oran 0 (inferior)
+        # center_y = HS_y ise oran 1 (superior)
+        parker_si = (inf_y - screw_center[1]) / (inf_y - sup_y)
+        parker_si = max(0.0, min(1.0, parker_si))
+    else:
+        parker_si = 0.5
+    
+    # Parker ML (medial-lateral): lateral'dan ölç, 0=lat, 1=med
+    # Hem sag hem sol kalca icin dogru calisir cunku hem pay hem payda ayni sign'i tasir
+    lat_x, med_x = head_lat[0], head_med[0]
+    if abs(med_x - lat_x) > 1e-3:
+        parker_ml = (screw_center[0] - lat_x) / (med_x - lat_x)
+        parker_ml = max(0.0, min(1.0, parker_ml))
+    else:
+        parker_ml = 0.5
+    
+    return {
+        'parker_si': float(round(parker_si, 4)),
+        'parker_ml': float(round(parker_ml, 4)),
+        'screw_center': [
+            float(round(screw_center[0], 2)),
+            float(round(screw_center[1], 2))
+        ],
+    }
+
+
 def compute_pfn_parameters(keypoints, pixel_spacing_mm=0.14, D_true_mm=45.0, manual_apex=None, view_type='AP'):
     """
     PFN grafisinden klinik parametreler.
@@ -279,6 +362,11 @@ def compute_pfn_parameters(keypoints, pixel_spacing_mm=0.14, D_true_mm=45.0, man
     if parker_intersect is None:
         parker_intersect = (float(kp['screw_tip'][0]), float(kp['screw_tip'][1]))
     
+    # DOGRU Parker hesabi (Parker 1992) - vida MERKEZI uzerinden
+    # AP: parker_si = 0=inf, 1=sup ; parker_ml = 0=lat, 1=med
+    # LAT: parker_si = vertikal konum (referans) ; parker_ml = horizontal (klinik konvansiyona gore P-A)
+    parker_corrected = compute_parker_ratios(kp, view_type=view_type)
+    
     result = {
         'view_type': view_type,
         'TAD_AP_mm': round(tad_baumgaertner, 2),  # Backward compat - LAT'ta TAD-LAT'a denk
@@ -290,6 +378,12 @@ def compute_pfn_parameters(keypoints, pixel_spacing_mm=0.14, D_true_mm=45.0, man
         'Parker_AP_ratio': round(parker_ap_ratio, 3) if parker_ap_ratio is not None else None,
         'Parker_ML_ratio': round(parker_ml_ratio, 3) if parker_ml_ratio is not None else None,
         'Parker_intersection_point': [float(round(parker_intersect[0], 2)), float(round(parker_intersect[1], 2))],
+        # Dogru Parker (Parker 1992 orijinal tanim - vida MERKEZI uzerinden)
+        # AP grafide: parker_si (0=inf, 1=sup), parker_ml (0=lat, 1=med)
+        # LAT grafide: parker_si (vertikal referans), parker_ml (horizontal, klinik konvansiyon P-A)
+        'Parker_SI_corrected': parker_corrected['parker_si'],
+        'Parker_ML_corrected': parker_corrected['parker_ml'],
+        'Parker_screw_center': parker_corrected['screw_center'],
         'femur_head_diameter_measured_mm': round(d_measured_mm, 2),
         'femur_head_diameter_assumed_mm': D_true_mm,
         'apex_point': [float(round(apex[0], 2)), float(round(apex[1], 2))],

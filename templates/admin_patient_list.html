@@ -15,6 +15,7 @@
     <h2 class="section-title" style="margin-bottom:0">Hasta Listesi (Admin Goruntusu)</h2>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button id="bulkCaltadBtn" class="btn" style="background:#f97316;color:white" onclick="recomputeAllCaltad()">⚡ Tum AP'lerde calTAD Hesapla</button>
+      <button id="bulkParkerBtn" class="btn" style="background:#9333ea;color:white" onclick="recomputeAllParker()">⚡ Parker'i Yeniden Hesapla (Duzeltilmis)</button>
       <a href="/api/patients/export-xlsx" class="btn btn-success" download>📊 Excel indir (istatistiklerle)</a>
       <a href="/api/patients/export-csv" class="btn btn-secondary" download>📥 CSV indir</a>
       <a href="/" class="btn btn-primary">+ Yeni Hasta</a>
@@ -176,6 +177,48 @@ function getOutcomeLabel(o) {
 ['sideFilter', 'sexFilter', 'outcomeFilter', 'nailFilter', 'correctionFilter'].forEach(id => {
   document.getElementById(id).addEventListener('change', loadPatients);
 });
+
+async function recomputeAllParker() {
+  const btn = document.getElementById('bulkParkerBtn');
+  if (!confirm('Tum postop analizler (AP + LAT) icin DOGRU Parker yeniden hesaplanacak.\n\nEski (bozuk) Parker AP/ML degerleri DEGISTIRILMEZ - yeni Parker A/B kolonlarina yazilir.\n\nFormul: vida ekseninin femur basini terk ettigi nokta (Parker 1992 orijinal).\n\nDevam edilsin mi?')) {
+    return;
+  }
+  
+  const originalText = btn.textContent;
+  btn.disabled = true;
+  btn.style.opacity = '0.6';
+  btn.textContent = '⏳ Parker hesaplaniyor...';
+  
+  try {
+    const res = await fetch('/api/postop/recompute-all-parker', {method: 'POST'});
+    const data = await res.json();
+    
+    if (data.success) {
+      let msg = `✓ Parker hesaplama tamamlandi:\n\n`;
+      msg += `   Islenen: ${data.processed} analiz (AP + LAT)\n`;
+      msg += `   Atlanan: ${data.skipped} (keypoint eksik)\n`;
+      msg += `   Toplam: ${data.total_analyses}\n`;
+      if (data.error_count > 0) {
+        msg += `   Hata: ${data.error_count}\n`;
+        msg += `\nIlk birkac hata:\n`;
+        data.errors.slice(0, 5).forEach(e => {
+          msg += `   • Analiz #${e.analysis_id}: ${e.error}\n`;
+        });
+      }
+      msg += `\nExcel'i tekrar indirin - duzeltilmis Parker kolonlari dolu olarak gelecek.`;
+      alert(msg);
+      loadPatients();
+    } else {
+      alert('Hata: ' + (data.error || 'Bilinmeyen'));
+    }
+  } catch (e) {
+    alert('Baglanti hatasi: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.style.opacity = '1';
+    btn.textContent = originalText;
+  }
+}
 
 async function recomputeAllCaltad() {
   const btn = document.getElementById('bulkCaltadBtn');
