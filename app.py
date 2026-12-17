@@ -25,8 +25,10 @@ app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=8)
 
 # Database
 database_url = os.environ.get('DATABASE_URL', 'sqlite:///pfn_local.db')
-if database_url.startswith('postgres://'):
-    database_url = database_url.replace('postgres://', 'postgresql://', 1)
+# Use the installed PostgreSQL DBAPI explicitly; SQLAlchemy 2.1 defaults to psycopg 3.
+_db_scheme, _db_separator, _db_target = database_url.partition('://')
+if _db_separator and _db_scheme in ('postgres', 'postgresql', 'postgresql+psycopg'):
+    database_url = 'postgresql+psycopg2://' + _db_target
 app.config['SQLALCHEMY_DATABASE_URI'] = database_url
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
