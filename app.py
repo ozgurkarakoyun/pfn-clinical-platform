@@ -154,6 +154,8 @@ from routes.postop import postop_bp
 app.register_blueprint(patients_bp)
 app.register_blueprint(preop_bp)
 app.register_blueprint(postop_bp)
+from routes.ap_morphometry import ap_morphometry_bp
+app.register_blueprint(ap_morphometry_bp)
 
 
 # ============= LOGIN =============

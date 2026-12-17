@@ -222,3 +222,25 @@ class PostopAnalysis(db.Model):
             'risk_factors': self.risk_factors,
             'dicom_metadata': self.dicom_metadata,
         }
+
+
+class ApMorphometry(db.Model):
+    """An immutable reviewer measurement of a stored postoperative AP image."""
+    __tablename__ = 'ap_morphometry'
+    id = db.Column(db.Integer, primary_key=True)
+    analysis_id = db.Column(db.Integer, db.ForeignKey('postop_analyses.id', ondelete='CASCADE'), nullable=False, index=True)
+    method_version = db.Column(db.String(30), nullable=False)
+    submission_key = db.Column(db.String(64), nullable=False, unique=True)
+    reviewed_by = db.Column(db.String(100), nullable=False)
+    reviewed_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    side = db.Column(db.String(5), nullable=False)
+    timepoint = db.Column(db.String(20), nullable=False)
+    postoperative_day = db.Column(db.Integer, nullable=True)
+    landmark_data = db.Column(db.JSON, nullable=False)
+    calibration = db.Column(db.JSON, nullable=False)
+    nsa_site_deg = db.Column(db.Float, nullable=False)
+    nsa_scaled_qc_deg = db.Column(db.Float, nullable=True)
+    femoral_offset_mm = db.Column(db.Float, nullable=True)
+    femoral_neck_length_mm = db.Column(db.Float, nullable=True)
+    analysis = db.relationship('PostopAnalysis', backref=db.backref(
+        'ap_morphometry_revisions', cascade='all, delete-orphan'))

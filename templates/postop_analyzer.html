@@ -224,6 +224,7 @@
       <div style="font-size:13px;color:#64748b">Hasta #{{ patient_id }} | View: <strong>{{ view_type }}</strong></div>
     </div>
     <div>
+      {% if view_type == "AP" and user_role == "admin" %}<a href="{{ url_for('ap_morphometry.measure', analysis_id=analysis_id) }}" class="btn btn-primary">AP anatomi ölçümü</a>{% endif %}
       <a href="/patient/{{ patient_id }}" class="btn btn-secondary">← Hasta Detay</a>
     </div>
   </div>
