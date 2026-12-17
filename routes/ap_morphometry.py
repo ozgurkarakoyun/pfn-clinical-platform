@@ -11,7 +11,7 @@ from flask import Blueprint, abort, current_app, jsonify, render_template, reque
 from models import ApMorphometry, PostopAnalysis, db
 
 ap_morphometry_bp = Blueprint("ap_morphometry", __name__)
-METHOD = "AP_LOCAL_V1"
+METHOD = "AP_AXIS_INTERSECTION_V2"
 POINTS = ("head_center", "neck_distal", "shaft_proximal", "shaft_distal")
 
 
@@ -48,6 +48,31 @@ def geometry(points, scale=(1, 1)):
     return angle, offset, length
 
 
+def shaft_neck_intersection(points, width, height):
+    h, n, p, d = points
+    ux, uy = n[0] - h[0], n[1] - h[1]
+    vx, vy = d[0] - p[0], d[1] - p[1]
+    neck, shaft = hypot(ux, uy), hypot(vx, vy)
+    if min(neck, shaft) < 1:
+        raise ValueError("Boyun ve şaft eksenleri için ayrı noktalar işaretleyin.")
+    cross = ux*vy - uy*vx
+    if abs(cross)/(neck*shaft) < 0.0871557427:  # 5°; destabilizing extrapolation
+        raise ValueError("Eksenler paralel veya birbirine çok yakın; noktaları düzeltin.")
+    wx, wy = p[0] - h[0], p[1] - h[1]
+    t = (wx*vy - wy*vx) / cross
+    s = (wx*uy - wy*ux) / cross
+    if t < 1-1e-8:
+        raise ValueError("Kesişim boyun referansından sonra olmalı. Referansı baş ile şaft arasındaki boyun eksenine yerleştirin.")
+    if s > 1e-8:
+        raise ValueError("Kesişim şaftın proksimal uzantısında olmalı. Proksimal ve distal şaft noktalarını kontrol edin.")
+    if t > 6 or s < -8:
+        raise ValueError("Kesişim işaretlenen eksenlerden çok uzak; anatomik noktaları düzeltin.")
+    x, y = h[0] + t*ux, h[1] + t*uy
+    if not (0 <= x < width and 0 <= y < height):
+        raise ValueError("Kesişim grafi dışında; anatomik noktaları veya grafiyi kontrol edin.")
+    return [x, y]
+
+
 def calculate(payload, width, height):
     if not isinstance(payload, dict) or payload.get("confirmed") is not True:
         raise ValueError("AP görüntüyü, tarafı ve anatomik noktaları doğrulayın.")
@@ -59,7 +84,10 @@ def calculate(payload, width, height):
     if not isinstance(supplied, dict):
         raise ValueError("Anatomik noktalar eksik.")
     points = {name: point(supplied.get(name), width, height) for name in POINTS}
-    raw, _, _ = geometry(list(points.values()))
+    marks = list(points.values())
+    raw, _, _ = geometry(marks)
+    intersection = shaft_neck_intersection(marks, width, height)
+    points["neck_shaft_intersection"] = intersection
     side, timepoint = payload.get("side"), payload.get("timepoint")
     if side not in ("left", "right") or timepoint not in ("early_postop", "followup", "unknown"):
         raise ValueError("Taraf ve zaman noktası belirtilmeli.")
@@ -92,7 +120,9 @@ def calculate(payload, width, height):
             x = number(c.get("spacing_x"), "Hasta düzlemi X ölçeği geçersiz.", 0.001, 10)
             y = number(c.get("spacing_y"), "Hasta düzlemi Y ölçeği geçersiz.", 0.001, 10)
         calibration.update({"spacing_x": x, "spacing_y": y, "verified": True})
-        scaled, offset, length = geometry(list(points.values()), (x, y))
+        scaled, offset, _ = geometry(marks, (x, y))
+        head = points["head_center"]
+        length = hypot((intersection[0]-head[0])*x, (intersection[1]-head[1])*y)
     return dict(method_version=METHOD, side=side, timepoint=timepoint, postoperative_day=day,
                 landmark_data=points, calibration=calibration, nsa_site_deg=raw,
                 nsa_scaled_qc_deg=scaled, femoral_offset_mm=offset, femoral_neck_length_mm=length)
@@ -113,7 +143,7 @@ def measure(analysis_id):
         if history:
             x = history[0]
             latest = {name: getattr(x, name) for name in (
-                "side", "timepoint", "postoperative_day", "landmark_data", "calibration",
+                "method_version", "side", "timepoint", "postoperative_day", "landmark_data", "calibration",
                 "nsa_site_deg", "nsa_scaled_qc_deg", "femoral_offset_mm", "femoral_neck_length_mm")}
         return render_template("ap_morphometry.html", analysis=analysis, history=history, csrf=csrf, latest=latest)
     csrf = session.get("ap_morphometry_csrf")

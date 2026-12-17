@@ -11,11 +11,11 @@
   <section class="ap-card">
     <div class="ap-buttons" id="point-tools">
       <button type="button" class="ap-point" data-point="head_center" aria-pressed="true">1. Baş merkezi</button>
-      <button type="button" class="ap-point" data-point="neck_distal" aria-pressed="false">2. Boyun tabanı merkezi</button>
+      <button type="button" class="ap-point" data-point="neck_distal" aria-pressed="false">2. Boyun ekseni referans noktası</button>
       <button type="button" class="ap-point" data-point="shaft_proximal" aria-pressed="false">3. Proksimal şaft merkezi</button>
       <button type="button" class="ap-point" data-point="shaft_distal" aria-pressed="false">4. Distal şaft merkezi</button>
     </div>
-    <p>Önce noktayı, ardından grafideki yerini seçin. Hazır işaretleri kaydetmeden önce kontrol edin.</p>
+    <p>Önce noktayı, ardından grafideki yerini seçin. Boyun referansını baş ile şaft arasına, iki şaft noktasını beklenen kesişimin distaline yerleştirin. Hazır işaretleri doğrulayın.</p>
     <p id="landmark-source" role="status">{% if latest %}Başlangıç: bu grafi için son kaydedilen AP ölçüm noktaları.{% elif analysis.keypoints_manual_corrected and analysis.keypoints %}Başlangıç: site analizindeki düzenlenmiş noktalar. Bu işaretlerin tamamının ayrı ayrı doğrulandığı anlamına gelmez.{% elif analysis.keypoints %}Başlangıç: mevcut site analizinde kaydedilmiş model noktaları. Bu ekranda model yeniden çalıştırılmaz.{% else %}Kayıtlı model noktası yok. Anatomik noktaları elle yerleştirin.{% endif %}</p>
     <label>Yakınlaştır <input id="zoom" type="range" min="100" max="300" value="100"> <output id="zoom-out">100%</output></label>
     <div id="stage" class="ap-stage"><canvas id="image-canvas" aria-label="AP ölçüm grafisi"></canvas></div>
@@ -46,26 +46,26 @@
       <dt>Boyun–şaft açısı (site yöntemi)</dt><dd id="nsa">–</dd>
       <dt>Kalibre açı (kalite kontrolü)</dt><dd id="nsa-qc">–</dd>
       <dt>Femoral ofset</dt><dd id="offset">–</dd>
-      <dt>Boyun uzunluğu</dt><dd id="neck-length">–</dd>
+      <dt id="neck-length-label">Boyun uzunluğu (eksen kesişimi, V2)</dt><dd id="neck-length">–</dd>
     </dl>
-    <p><small>Ofset, baş merkezinden femur şaft eksenine dik uzaklıktır. Boyun uzunluğu bu protokolde baş merkezi ile işaretlenen boyun tabanı merkezi arasındadır. Her ikisi de AP izdüşüm ölçümüdür.</small></p>
+    <p><small>Ofset, baş merkezinden femur şaft eksenine dik uzaklıktır. V2 boyun uzunluğu, baş merkezinden boyun ekseni ile proksimale uzatılan femur şaft ekseninin kesişimine kadar olan mesafedir. Eski V1 ölçümleri, işaretlenen boyun noktasıyla sonlanır; iki yöntemin boyun uzunlukları doğrudan karşılaştırılmaz.</small></p>
   </section>
 </div>
 <section class="ap-card" style="margin-top:16px">
 <h2>Kayıtlı ölçümler</h2>
 {% if history %}
-<table class="ap-table"><thead><tr><th>Sürüm</th><th>Taraf</th><th>Zaman</th><th>Açı</th><th>Ofset</th><th>Boyun</th></tr></thead><tbody>
+<table class="ap-table"><thead><tr><th>Sürüm</th><th>Taraf</th><th>Zaman</th><th>Açı</th><th>Ofset</th><th>Boyun</th><th>Yöntem</th></tr></thead><tbody>
 {% for row in history %}
 <tr><td>{{ row.id }} · {{ row.reviewed_at.strftime('%Y-%m-%d %H:%M UTC') }}</td>
 <td>{{ 'Sağ' if row.side == 'right' else 'Sol' }}</td>
 <td>{{ {'early_postop':'Erken postop','followup':'Takip','unknown':'Bilinmiyor'}.get(row.timepoint, 'Bilinmiyor') }}{% if row.postoperative_day is not none %} / {{ row.postoperative_day }} gün{% endif %}</td>
 <td>{{ '%.2f°'|format(row.nsa_site_deg) }}</td>
 <td>{{ ('%.2f mm'|format(row.femoral_offset_mm)) if row.femoral_offset_mm is not none else '–' }}</td>
-<td>{{ ('%.2f mm'|format(row.femoral_neck_length_mm)) if row.femoral_neck_length_mm is not none else '–' }}</td></tr>
+<td>{{ ('%.2f mm'|format(row.femoral_neck_length_mm)) if row.femoral_neck_length_mm is not none else '–' }}</td><td>{% if row.method_version == 'AP_AXIS_INTERSECTION_V2' %}V2 · Eksen kesişimi{% elif row.method_version == 'AP_LOCAL_V1' %}V1 · İşaretli boyun noktası{% else %}{{ row.method_version }}{% endif %}</td></tr>
 {% endfor %}
 </tbody></table>
 {% else %}<p>Bu grafi için yeni AP ölçümü henüz yok.</p>{% endif %}
 </section>
 <script id="ap-config" type="application/json">{{ dict(image=analysis.display_url, width=analysis.image_width, height=analysis.image_height, points=analysis.keypoints, csrf=csrf, latest=latest)|tojson }}</script>
-<script defer src="{{ url_for('static', filename='ap_morphometry.js') }}"></script>
+<script defer src="{{ url_for('static', filename='ap_morphometry.js', v='axis-v2') }}"></script>
 {% endblock %}

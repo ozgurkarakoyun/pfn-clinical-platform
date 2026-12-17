@@ -13,6 +13,17 @@ let points = Object.fromEntries(fields.flatMap(key => {
 }));
 const value = id => byId(id).value;
 const numeric = id => value(id).trim() === "" ? null : Number(value(id));
+function previewIntersection() {
+  const [h,n,p,d] = fields.map(k => points[k]);
+  if (!h || !n || !p || !d) return null;
+  const [ux,uy]=[n[0]-h[0],n[1]-h[1]], [vx,vy]=[d[0]-p[0],d[1]-p[1]];
+  const neck=Math.hypot(ux,uy), shaft=Math.hypot(vx,vy), c=ux*vy-uy*vx;
+  if(Math.min(neck,shaft)<1 || Math.abs(c)/(neck*shaft)<0.0871557427) return null;
+  const [wx,wy]=[p[0]-h[0],p[1]-h[1]], t=(wx*vy-wy*vx)/c, s=(wx*uy-wy*ux)/c;
+  if(t<1-1e-8 || t>6 || s>1e-8 || s< -8) return null;
+  const x=h[0]+t*ux, y=h[1]+t*uy;
+  return x>=0 && x<canvas.width && y>=0 && y<canvas.height ? [x,y] : null;
+}
 function draw() {
   if (!ready) return;
   const w = Math.max(1, byId("stage").clientWidth - 16) * Number(value("zoom")) / 100;
@@ -26,6 +37,18 @@ function draw() {
   }
   segment(fields[0], fields[1], colors[0]);
   segment(fields[2], fields[3], colors[2]);
+  const a = checked?.intersection ?? previewIntersection();
+  if (a && points.neck_distal && points.shaft_proximal) {
+    ctx.setLineDash([radius*2, radius]);
+    ctx.beginPath(); ctx.moveTo(...points.shaft_proximal); ctx.lineTo(...a);
+    ctx.strokeStyle=colors[2]; ctx.lineWidth=radius/2; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(...points.neck_distal); ctx.lineTo(...a);
+    ctx.strokeStyle=colors[0]; ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(...a, radius*1.25, 0, Math.PI*2);
+    ctx.strokeStyle="#f1f8fc";ctx.lineWidth=radius/2;ctx.stroke();
+    ctx.fillStyle="#fff";ctx.font=`bold ${radius*2.2}px sans-serif`;
+    ctx.fillText("Kesişim",a[0]+radius*1.5,a[1]-radius);
+  }
   if (value("calibration-method") === "two_point") segment("ref_a", "ref_b", colors[4]);
   if (points[fields[0]] && points[fields[2]] && points[fields[3]]) {
     const h = points[fields[0]], p = points[fields[2]], d = points[fields[3]];
@@ -77,6 +100,8 @@ for(const id of ["calibration-method","reference-mm","spacing-x","spacing-y"]) b
 byId("zoom").addEventListener("input", () => { byId("zoom-out").value = value("zoom")+"%"; draw(); });
 window.addEventListener("resize", draw);
 function render(r) {
+  byId("neck-length-label").textContent = r.method_version==="AP_LOCAL_V1"
+    ? "Boyun uzunluğu (işaretli nokta, V1)" : "Boyun uzunluğu (eksen kesişimi, V2)";
   for (const [id, v, unit] of [["nsa",r.nsa_site_deg,"°"],["nsa-qc",r.nsa_scaled_qc_deg,"°"],["offset",r.femoral_offset_mm," mm"],["neck-length",r.femoral_neck_length_mm," mm"]]) byId(id).textContent = Number.isFinite(v) ? v.toFixed(2)+unit : "–";
 }
 if(data.latest) {
@@ -87,7 +112,9 @@ if(data.latest) {
   if(c.method==="two_point") { points.ref_a=c.a; points.ref_b=c.b; byId("reference-mm").value=c.reference_mm; }
   if(c.method==="patient_plane_xy") { byId("spacing-x").value=c.spacing_x; byId("spacing-y").value=c.spacing_y; }
   render(l);
-  byId("status").textContent="Son kaydın işaretleri yüklendi. Yeni kayıt için yeniden doğrulayın.";
+  byId("status").textContent=l.method_version==="AP_LOCAL_V1"
+    ? "Bu değer son V1 kaydına aittir; çizilen yeni kesişim için V2 ölçümünü önizleyin."
+    : "Son V2 kaydının işaretleri yüklendi. Yeni kayıt için yeniden doğrulayın.";
   syncCalibration();
 }
 function form() {
@@ -110,7 +137,8 @@ async function send(action) {
     if(!r.ok) throw new Error(j.error || "Ölçüm işlemi tamamlanamadı.");
     render(j);
     if(action==="preview") {
-      checked={form:JSON.stringify(curr),receipt:j.receipt};
+      checked={form:JSON.stringify(curr),receipt:j.receipt,intersection:j.landmark_data?.neck_shaft_intersection};
+      draw();
       byId("status").textContent="Önizleme hazır. Noktaları ve değerleri kontrol edin.";
     } else {
       location.reload();
