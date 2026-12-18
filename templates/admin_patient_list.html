@@ -14,6 +14,7 @@
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">
     <h2 class="section-title" style="margin-bottom:0">Hasta Listesi (Admin Goruntusu)</h2>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a href="{{ url_for('ap_bulk.bulk') }}" class="btn btn-primary">Ofset ve boyun uzunluğunu toplu hesapla</a>
       <button id="bulkCaltadBtn" class="btn" style="background:#f97316;color:white" onclick="recomputeAllCaltad()">⚡ Tum AP'lerde calTAD Hesapla</button>
       <button id="bulkParkerBtn" class="btn" style="background:#9333ea;color:white" onclick="recomputeAllParker()">⚡ Parker'i Yeniden Hesapla (Duzeltilmis)</button>
       <button id="bulkClevelandBtn" class="btn" style="background:#0891b2;color:white" onclick="recomputeAllCleveland()">⚡ Cleveland Zonu Yeniden Hesapla</button>

@@ -7,7 +7,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy.exc import IntegrityError
 from secrets import compare_digest, token_urlsafe
 
-from flask import Blueprint, abort, current_app, jsonify, render_template, request, session
+from flask import Blueprint, abort, current_app, jsonify, redirect, request, session, url_for
 from models import ApMorphometry, PostopAnalysis, db
 
 ap_morphometry_bp = Blueprint("ap_morphometry", __name__)
@@ -128,6 +128,21 @@ def calculate(payload, width, height):
                 nsa_scaled_qc_deg=scaled, femoral_offset_mm=offset, femoral_neck_length_mm=length)
 
 
+def inline_context(analysis):
+    if session.get("role") != "admin" or analysis.view_type != "AP" or not analysis.display_url:
+        return None
+    csrf = session.setdefault("ap_morphometry_csrf", token_urlsafe(32))
+    history = (ApMorphometry.query.filter_by(analysis_id=analysis.id)
+               .order_by(ApMorphometry.id.desc()).limit(30).all())
+    latest = None
+    if history:
+        x = history[0]
+        latest = {name: getattr(x, name) for name in (
+            "method_version", "side", "timepoint", "postoperative_day", "landmark_data", "calibration",
+            "nsa_site_deg", "nsa_scaled_qc_deg", "femoral_offset_mm", "femoral_neck_length_mm")}
+    return dict(analysis=analysis, csrf=csrf, history=history, latest=latest)
+
+
 @ap_morphometry_bp.route("/ap-olcum/<int:analysis_id>", methods=["GET", "POST"])
 def measure(analysis_id):
     if session.get("role") != "admin":
@@ -136,21 +151,18 @@ def measure(analysis_id):
     if analysis.view_type != "AP" or not analysis.display_url:
         abort(422)
     if request.method == "GET":
-        csrf = session.setdefault("ap_morphometry_csrf", token_urlsafe(32))
-        history = (ApMorphometry.query.filter_by(analysis_id=analysis_id)
-                   .order_by(ApMorphometry.id.desc()).limit(30).all())
-        latest = None
-        if history:
-            x = history[0]
-            latest = {name: getattr(x, name) for name in (
-                "method_version", "side", "timepoint", "postoperative_day", "landmark_data", "calibration",
-                "nsa_site_deg", "nsa_scaled_qc_deg", "femoral_offset_mm", "femoral_neck_length_mm")}
-        return render_template("ap_morphometry.html", analysis=analysis, history=history, csrf=csrf, latest=latest)
+        return redirect(url_for("postop_analyzer", analysis_id=analysis_id, _anchor="ap-anatomy"))
     csrf = session.get("ap_morphometry_csrf")
     sent = request.headers.get("X-AP-CSRF", "")
     if not csrf or not compare_digest(csrf.encode(), sent.encode()):
         abort(403)
     data = request.get_json(silent=True)
+    if isinstance(data, dict) and data.get("action") == "save":
+        # Match the bulk writer's row lock ordering; a new manual revision wins normally.
+        analysis = (PostopAnalysis.query.filter_by(id=analysis_id)
+                    .populate_existing().with_for_update().first_or_404())
+        if analysis.view_type != "AP" or not analysis.display_url:
+            abort(422)
     try:
         result = calculate(data, analysis.image_width, analysis.image_height)
     except ValueError as exc:

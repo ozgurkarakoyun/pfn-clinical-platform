@@ -1,4 +1,5 @@
 "use strict";
+(() => {
 const byId = id => document.getElementById(id);
 const data = JSON.parse(byId("ap-config").textContent);
 const canvas = byId("image-canvas");
@@ -52,9 +53,11 @@ function draw() {
   if (value("calibration-method") === "two_point") segment("ref_a", "ref_b", colors[4]);
   if (points[fields[0]] && points[fields[2]] && points[fields[3]]) {
     const h = points[fields[0]], p = points[fields[2]], d = points[fields[3]];
-    const x = d[0]-p[0], y = d[1]-p[1], d2 = x*x+y*y;
+    const c = checked?.calibration;
+    const sx2 = (c?.spacing_x ?? 1) ** 2, sy2 = (c?.spacing_y ?? 1) ** 2;
+    const x = d[0]-p[0], y = d[1]-p[1], d2 = x*x*sx2+y*y*sy2;
     if (d2 > 1e-8) {
-      const factor = ((h[0]-p[0])*x + (h[1]-p[1])*y)/d2;
+      const factor = ((h[0]-p[0])*x*sx2 + (h[1]-p[1])*y*sy2)/d2;
       ctx.beginPath(); ctx.moveTo(...h); ctx.lineTo(p[0]+factor*x,p[1]+factor*y);
       ctx.strokeStyle = "#b5de8f"; ctx.lineWidth = radius / 2; ctx.setLineDash([radius, radius]); ctx.stroke(); ctx.setLineDash([]);
     }
@@ -95,11 +98,17 @@ function syncCalibration() {
   if(v !== "two_point" && mode.startsWith("ref_")) document.querySelector("[data-point=head_center]").click();
   draw();
 }
-for(const id of ["side","timepoint","day","confirmed","calibration-verified"]) byId(id).addEventListener("input", () => invalidate());
+for(const id of ["side","timepoint","day","confirmed","calibration-verified"]) byId(id).addEventListener("input", () => { invalidate(); draw(); });
 for(const id of ["calibration-method","reference-mm","spacing-x","spacing-y"]) byId(id).addEventListener("input", () => { invalidate(true); syncCalibration(); });
 byId("zoom").addEventListener("input", () => { byId("zoom-out").value = value("zoom")+"%"; draw(); });
 window.addEventListener("resize", draw);
 function render(r) {
+  const shown = v => Number.isFinite(v) ? v.toFixed(2) + " mm" : "–";
+  byId("ap-offset-summary").textContent = shown(r.femoral_offset_mm);
+  byId("ap-length-summary").textContent = shown(r.femoral_neck_length_mm);
+  byId("ap-summary-method").textContent =
+    (r.receipt ? "Önizleme · " : "Son kayıt · ") +
+    (r.method_version === "AP_LOCAL_V1" ? "V1 · İşaretli nokta" : "V2 · Eksen kesişimi");
   byId("neck-length-label").textContent = r.method_version==="AP_LOCAL_V1"
     ? "Boyun uzunluğu (işaretli nokta, V1)" : "Boyun uzunluğu (eksen kesişimi, V2)";
   for (const [id, v, unit] of [["nsa",r.nsa_site_deg,"°"],["nsa-qc",r.nsa_scaled_qc_deg,"°"],["offset",r.femoral_offset_mm," mm"],["neck-length",r.femoral_neck_length_mm," mm"]]) byId(id).textContent = Number.isFinite(v) ? v.toFixed(2)+unit : "–";
@@ -131,16 +140,17 @@ async function send(action) {
   if(action==="save" && (!checked || checked.form!==JSON.stringify(curr))) return;
   busy=true; byId("preview").disabled=true; byId("save").disabled=true;
   try {
-    const r = await fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json","X-AP-CSRF":data.csrf},
+    const r = await fetch(data.endpoint,{method:"POST",headers:{"Content-Type":"application/json","X-AP-CSRF":data.csrf},
       body:JSON.stringify({...curr,action,receipt:checked?.receipt})});
     const j=await r.json();
     if(!r.ok) throw new Error(j.error || "Ölçüm işlemi tamamlanamadı.");
     render(j);
     if(action==="preview") {
-      checked={form:JSON.stringify(curr),receipt:j.receipt,intersection:j.landmark_data?.neck_shaft_intersection};
+      checked={form:JSON.stringify(curr),receipt:j.receipt,calibration:j.calibration,intersection:j.landmark_data?.neck_shaft_intersection};
       draw();
       byId("status").textContent="Önizleme hazır. Noktaları ve değerleri kontrol edin.";
     } else {
+      location.hash="ap-anatomy";
       location.reload();
     }
   } catch(e) {
@@ -150,6 +160,35 @@ async function send(action) {
     byId("save").disabled=!checked || checked.form!==JSON.stringify(form());
   }
 }
+byId("use-implant-points").addEventListener("click", () => {
+  if (busy) return;
+  const proposed = Object.fromEntries(fields.flatMap(name => {
+    const p = window.apImplantPoints?.()?.[name];
+    return Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) ? [[name, p.slice()]] : [];
+  }));
+  if (Object.keys(proposed).length !== fields.length) {
+    byId("status").textContent = "İmplant ekranında dört nokta hazır değil. Grafide eksik noktaları elle işaretleyin.";
+    return;
+  }
+  for (const name of fields) points[name] = proposed[name];
+  byId("confirmed").checked = false;
+  invalidate();
+  byId("status").textContent = "İmplant noktaları aktarıldı. Ölçüm öncesi kontrol edin.";
+  draw();
+});
+byId("use-implant-scale").addEventListener("click", () => {
+  if (busy) return;
+  const ref = window.apImplantReference?.();
+  if (!ref) {
+    byId("status").textContent = "Önce implant ekranında bu oturumda iki nokta kalibrasyonu uygulayın.";
+    return;
+  }
+  points.ref_a = ref.a.slice(); points.ref_b = ref.b.slice();
+  byId("calibration-method").value = "two_point";
+  byId("reference-mm").value = ref.mm;
+  invalidate(true); syncCalibration();
+  byId("status").textContent = "İki nokta aktarıldı. Hasta düzlemi uygunluğunu ayrıca doğrulayın.";
+});
 byId("preview").addEventListener("click", () => send("preview"));
 byId("save").addEventListener("click", () => send("save"));
 byId("preview").disabled=true;
@@ -162,3 +201,4 @@ image.onload=()=>{
 };
 image.onerror=()=>{byId("ap-image-status").textContent="Kayıtlı görüntü yüklenemedi.";};
 image.src=data.image;
+})();

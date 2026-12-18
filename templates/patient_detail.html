@@ -107,6 +107,7 @@
 const PATIENT_ID = {{ patient_id }};
 const USER_ROLE = '{{ user_role }}';
 let patientData = null;
+let demographicsCsrf = null;
 
 async function loadPatient() {
   try {
@@ -120,6 +121,7 @@ async function loadPatient() {
     }
     
     patientData = data.patient;
+    demographicsCsrf = data.demographics_csrf || null;
     renderPatient();
     loadCombined();
     loadNeighbors();
@@ -131,7 +133,7 @@ async function loadPatient() {
 
 function renderPatient() {
   const p = patientData;
-  const sexTxt = p.sex === 'M' ? 'Erkek' : 'Kadin';
+  const sexTxt = p.sex === 'M' ? 'Erkek' : 'Kadın';
   const sideTxt = p.side === 'right' ? 'Sag' : 'Sol';
   const outcomeBadge = `<span class="badge badge-outcome-${p.outcome}">${getOutcomeLabel(p.outcome)}</span>`;
   
@@ -150,8 +152,8 @@ function renderPatient() {
         <div>
           <h2 style="color:#1e3a8a">Hasta #${p.id} ${renderCorrectionBadge(p)}</h2>
           <div class="patient-info">
-            <div class="info-item"><strong>Yas:</strong> ${p.age}</div>
-            <div class="info-item"><strong>Cinsiyet:</strong> ${sexTxt}</div>
+            <div class="info-item"><strong>Yaş:</strong> <span id="demographicsAgeDisplay">${p.age}</span></div>
+            <div class="info-item"><strong>Cinsiyet:</strong> <span id="demographicsSexDisplay">${sexTxt}</span></div>
             <div class="info-item"><strong>Taraf:</strong> ${sideTxt}</div>
             <div class="info-item"><strong>Civi:</strong> ${p.nail_brand || '-'}</div>
             <div class="info-item"><strong>Sonuc:</strong> ${outcomeBadge}</div>
@@ -159,10 +161,24 @@ function renderPatient() {
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <a href="${backLink}" class="btn btn-secondary">${backLabel}</a>
+          ${USER_ROLE === 'admin' ? '<button type="button" class="btn btn-secondary" onclick="showDemographics()">Yaş ve Cinsiyeti Düzenle</button>' : ''}
           <button class="btn btn-success" onclick="showEditOutcome()">Sonuc Guncelle</button>
           ${USER_ROLE === 'admin' ? `<button class="btn btn-danger" onclick="deletePatient()">Sil</button>` : ''}
         </div>
       </div>
+      ${USER_ROLE === 'admin' ? `
+      <form id="demographicsForm" hidden style="margin-top:14px;padding:14px;background:white;border-radius:6px" onsubmit="saveDemographics(event)">
+        <p>Kayıtta esas alınan tarihteki yaşı girin; bugünkü yaşa çevirmeyin.</p>
+        <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap">
+          <label>Yaş <input id="demographicsAge" style="display:block" type="number" min="0" max="120" step="1" required></label>
+          <label>Cinsiyet <select id="demographicsSex" style="display:block" required>
+            <option value="">Seçin</option><option value="F">Kadın</option><option value="M">Erkek</option>
+          </select></label>
+          <button type="submit" id="demographicsSave" class="btn btn-primary">Kaydet</button>
+          <button type="button" class="btn btn-secondary" onclick="this.form.hidden=true">İptal</button>
+        </div>
+        <p id="demographicsStatus" role="status" aria-live="polite"></p>
+      </form>` : ''}
       <div id="editOutcomeArea" style="display:none;margin-top:14px;padding:14px;background:white;border-radius:6px">
         <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap">
           <div style="flex:1;min-width:200px">
@@ -447,6 +463,49 @@ function renderPostopSlot(viewType, analysis) {
     </div>
     <div id="postop${viewType}Status"></div>
   `;
+}
+
+function showDemographics() {
+  const form = document.getElementById('demographicsForm');
+  document.getElementById('demographicsAge').value = patientData.age;
+  document.getElementById('demographicsSex').value = patientData.sex;
+  document.getElementById('demographicsStatus').textContent = '';
+  form.hidden = false;
+  document.getElementById('demographicsAge').focus();
+}
+
+async function saveDemographics(event) {
+  event.preventDefault();
+  const button = document.getElementById('demographicsSave');
+  const status = document.getElementById('demographicsStatus');
+  button.disabled = true;
+  status.textContent = '';
+  try {
+    const res = await fetch(`/api/patients/${PATIENT_ID}`, {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json', 'X-Demographics-CSRF': demographicsCsrf || ''},
+      body: JSON.stringify({
+        age: document.getElementById('demographicsAge').valueAsNumber,
+        sex: document.getElementById('demographicsSex').value,
+        previous_demographics: {age: patientData.age, sex: patientData.sex},
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      status.textContent = data.error || 'Düzeltme kaydedilemedi.';
+      return;
+    }
+    // Keep the current page and its image/analysis previews intact.
+    patientData.age = data.patient.age;
+    patientData.sex = data.patient.sex;
+    document.getElementById('demographicsAgeDisplay').textContent = patientData.age;
+    document.getElementById('demographicsSexDisplay').textContent = patientData.sex === 'M' ? 'Erkek' : 'Kadın';
+    status.textContent = 'Yaş ve cinsiyet kaydedildi.';
+  } catch {
+    status.textContent = 'Bağlantı hatası. Kaydı kontrol ettikten sonra tekrar deneyin.';
+  } finally {
+    button.disabled = false;
+  }
 }
 
 // === Outcome ===

@@ -224,7 +224,7 @@
       <div style="font-size:13px;color:#64748b">Hasta #{{ patient_id }} | View: <strong>{{ view_type }}</strong></div>
     </div>
     <div>
-      {% if view_type == "AP" and user_role == "admin" %}<a href="{{ url_for('ap_morphometry.measure', analysis_id=analysis_id) }}" class="btn btn-primary">AP anatomi ölçümü</a>{% endif %}
+      {% if ap %}<a href="#ap-anatomy" class="btn btn-primary">AP anatomi ölçümü</a>{% endif %}
       <a href="/patient/{{ patient_id }}" class="btn btn-secondary">← Hasta Detay</a>
     </div>
   </div>
@@ -268,19 +268,35 @@
       <div id="resultsBody"></div>
     </div>
     
+    {% if ap %}
+    <div class="panel-card" aria-labelledby="ap-implant-summary">
+      <h4 id="ap-implant-summary">AP anatomi</h4>
+      <div>Femoral ofset: <strong id="ap-offset-summary">–</strong></div>
+      <div>Femur boyun uzunluğu: <strong id="ap-length-summary">–</strong></div>
+      <div id="ap-summary-method" class="helper-text">Kalibre ölçüm henüz yok.</div>
+      <a href="#ap-anatomy">Noktalar, kalibrasyon ve kayıt</a>
+    </div>
+    {% endif %}
     <!-- Risk -->
     <div class="panel-card" id="riskCard" style="display:none">
       <h4>Risk Degerlendirmesi</h4>
       <div id="riskBody"></div>
     </div>
-    
+  </div>
+</div>
+
+{% if ap %}
+  {% with analysis=ap.analysis, csrf=ap.csrf, history=ap.history, latest=ap.latest %}
+    {% include "ap_morphometry.html" %}
+  {% endwith %}
+{% endif %}
+
   <!-- Vaka navigasyonu (postop analyzer) -->
   <div class="card" style="margin-top:14px" id="postopNavCard">
     <div id="postopNavContainer">
       <div style="text-align:center;color:#94a3b8;font-size:13px;padding:8px">Vakalar yukleniyor...</div>
     </div>
   </div>
-</div>
 {% endblock %}
 
 {% block scripts %}
@@ -342,6 +358,10 @@ const state = {
   detectionConfidence: 0,
   dicomMetadata: null,
 };
+
+// Copy only the active analyzer landmarks; the AP confirmation never mutates them.
+window.apImplantPoints = () => state.keypoints;
+window.apImplantReference = () => state.apManualReference;
 
 const KEYPOINT_NAMES = [
   'head_center', 'head_superior', 'head_inferior',
@@ -1145,6 +1165,7 @@ function applyCalibration() {
   
   state.pixelSpacing = realMm / pixelDist;
   state.calibRealMm = realMm;
+  state.apManualReference = {a: state.calibPoints[0].slice(), b: state.calibPoints[1].slice(), mm: realMm};
   state.calibrationDone = true;
   
   const dTrueInput = document.getElementById('dTrueInput');
@@ -1158,6 +1179,7 @@ function applyCalibration() {
 
 
 function clearCalibration() {
+  state.apManualReference = null;
   state.calibPoints = [];
   drawCanvas();
   updateModeContent();

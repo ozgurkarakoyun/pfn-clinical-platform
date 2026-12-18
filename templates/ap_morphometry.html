@@ -1,11 +1,10 @@
-{% extends "base.html" %}
-{% block title %}AP anatomi ölçümü{% endblock %}
-{% block content %}
 <style>
-.ap-grid{display:grid;grid-template-columns:minmax(320px,2fr) minmax(310px,1fr);gap:16px}.ap-card{background:#fff;padding:16px;border-radius:12px;border:1px solid #d9e2e7}.ap-stage{overflow:auto;max-height:70vh;background:#17282c;padding:8px;margin:10px 0}.ap-stage canvas{display:block;height:auto;cursor:crosshair;touch-action:manipulation}.ap-field{display:block;margin:8px 0}[hidden]{display:none!important}.ap-field select,.ap-field input[type=number]{width:100%;padding:6px}.ap-buttons{display:flex;gap:6px;flex-wrap:wrap}.ap-status{min-height:1.5em;color:#244d47}.ap-point{display:inline-block;padding:4px 9px;margin:2px;border:1px solid #9bb3b0;border-radius:6px;background:#edf5f4;cursor:pointer}.ap-point[aria-pressed=true]{background:#215954;color:white}.ap-table{width:100%;font-variant-numeric:tabular-nums}.ap-table td,.ap-table th{padding:4px;text-align:left}@media(max-width:860px){.ap-grid{grid-template-columns:1fr}}
+.ap-grid{display:grid;grid-template-columns:minmax(320px,2fr) minmax(310px,1fr);gap:16px}.ap-card{background:#fff;padding:16px;border-radius:12px;border:1px solid #d9e2e7}.ap-stage{overflow:auto;max-height:70vh;background:#17282c;padding:8px;margin:10px 0}.ap-stage canvas{display:block;height:auto;cursor:crosshair;touch-action:manipulation}.ap-field{display:block;margin:8px 0}#ap-anatomy [hidden]{display:none!important}.ap-field select,.ap-field input[type=number]{width:100%;padding:6px}.ap-buttons{display:flex;gap:6px;flex-wrap:wrap}.ap-status{min-height:1.5em;color:#244d47}.ap-point{display:inline-block;padding:4px 9px;margin:2px;border:1px solid #9bb3b0;border-radius:6px;background:#edf5f4;cursor:pointer}.ap-point[aria-pressed=true]{background:#215954;color:white}.ap-table{width:100%;font-variant-numeric:tabular-nums}.ap-table td,.ap-table th{padding:4px;text-align:left}@media(max-width:860px){.ap-grid{grid-template-columns:1fr}}
 </style>
-<p><a href="{{ url_for('patient_detail', patient_id=analysis.patient_id) }}">← Hasta detayı</a> · <a href="{{ url_for('postop_analyzer', analysis_id=analysis.id) }}">Mevcut analiz</a></p>
-<h1>AP anatomi ölçümü</h1>
+<section id="ap-anatomy" aria-labelledby="ap-anatomy-heading">
+<h2 id="ap-anatomy-heading">Femoral ofset ve femur boyun uzunluğu</h2>
+<button type="button" id="use-implant-points" class="btn btn-secondary">İmplant ekranındaki güncel noktaları kullan</button>
+<button type="button" id="use-implant-scale" class="btn btn-secondary">Bu oturumdaki iki nokta referansını aktar</button>
 <p>Ameliyat sonrası AP grafi. Mevcut analiz değişmez; her onay ayrı bir sürüm olarak eklenir.</p>
 <div class="ap-grid">
   <section class="ap-card">
@@ -66,6 +65,6 @@
 </tbody></table>
 {% else %}<p>Bu grafi için yeni AP ölçümü henüz yok.</p>{% endif %}
 </section>
-<script id="ap-config" type="application/json">{{ dict(image=analysis.display_url, width=analysis.image_width, height=analysis.image_height, points=analysis.keypoints, csrf=csrf, latest=latest)|tojson }}</script>
-<script defer src="{{ url_for('static', filename='ap_morphometry.js', v='axis-v2') }}"></script>
-{% endblock %}
+<script id="ap-config" type="application/json">{{ dict(endpoint=url_for('ap_morphometry.measure', analysis_id=analysis.id), image=analysis.display_url, width=analysis.image_width, height=analysis.image_height, points=analysis.keypoints, csrf=csrf, latest=latest)|tojson }}</script>
+<script defer src="{{ url_for('static', filename='ap_morphometry.js', v='axis-v2-inline') }}"></script>
+</section>

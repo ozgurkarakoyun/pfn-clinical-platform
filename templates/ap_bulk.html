@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Toplu AP ölçümü{% endblock %}
+{% block content %}
+<h1>Toplu AP ölçümü</h1>
+<p>Onaylı işaret noktaları ve doğrulanmış kalibrasyonu olan eski V1 ölçümlerinden yeni V2 kayıtları oluşturur. Eski ölçümler, grafiler ve hasta bilgileri değişmez. V2 kaydı olan grafiler atlanır.</p>
+<p>Yalnızca eski implant analizi olan veya doğrulanmış ölçeği bulunmayan grafileri, implant pozisyonu ekranından tek tek inceleyin. Sistem ölçek tahmin etmez.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if saved is defined %}<p role="status">{{ saved }} yeni V2 ölçümü eklendi.</p>{% endif %}
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button name="action" value="preview">Önizle</button>
+</form>
+{% if counts %}
+<dl>
+{% for key, label in [
+("eligible","Yeni V2 kaydı oluşturulabilir"),("already_v2","Zaten V2 ölçümü var"),
+("image","Grafi veya boyutu eksik"),("no_review","Onaylı eski AP ölçümü yok"),
+("unknown_method","Eski ölçüm yöntemi tanınmadı"),("scale","Doğrulanmış ölçek yok"),
+("geometry","Eksen kesişimi doğrulanamadı")] %}
+<dt>{{ label }}</dt><dd>{{ counts.get(key,0) }}</dd>
+{% endfor %}
+</dl>
+{% if receipt and counts.get("eligible") %}
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="receipt" value="{{ receipt }}">
+<button name="action" value="apply">{{ counts.eligible }} grafi için V2 ölçümü oluştur</button>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

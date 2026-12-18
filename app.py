@@ -158,6 +158,8 @@ app.register_blueprint(preop_bp)
 app.register_blueprint(postop_bp)
 from routes.ap_morphometry import ap_morphometry_bp
 app.register_blueprint(ap_morphometry_bp)
+from routes.ap_bulk import ap_bulk_bp
+app.register_blueprint(ap_bulk_bp)
 
 
 # ============= LOGIN =============
@@ -254,7 +256,9 @@ def postop_analyzer(analysis_id):
         if analysis.patient_id not in created_patients:
             return redirect(url_for('index'))
     
+    from routes.ap_morphometry import inline_context
     return render_template('postop_analyzer.html',
+                          ap=inline_context(analysis),
                           analysis_id=analysis_id,
                           patient_id=analysis.patient_id,
                           view_type=analysis.view_type,

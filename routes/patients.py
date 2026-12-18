@@ -4,6 +4,7 @@ Sadelestirilmis Hasta CRUD endpoint'leri.
 - Admin: tum hastalara erisim
 """
 from datetime import datetime
+from secrets import compare_digest, token_urlsafe
 from pathlib import Path
 from flask import Blueprint, request, jsonify, session
 from models import db, Patient
@@ -216,7 +217,14 @@ def get_patient(patient_id):
         data['preop_analysis'] = patient.preop_analysis.to_dict() if patient.preop_analysis else None
         data['postop_analyses'] = [p.to_dict() for p in patient.postop_analyses.all()]
         
-        return jsonify({'success': True, 'patient': data})
+        result = {'success': True, 'patient': data}
+        if session.get('role') == 'admin':
+            if 'demographics_csrf' not in session:
+                session['demographics_csrf'] = token_urlsafe(32)
+            result['demographics_csrf'] = session['demographics_csrf']
+        response = jsonify(result)
+        response.headers['Cache-Control'] = 'no-store'
+        return response
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -326,6 +334,29 @@ def update_patient(patient_id):
         patient = Patient.query.get_or_404(patient_id)
         data = request.get_json() or {}
         
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Geçersiz hasta verisi.'}), 400
+        if 'age' in data or 'sex' in data:
+            if session.get('role') != 'admin':
+                return jsonify({'error': 'Yaş ve cinsiyet düzeltmesi için yönetici yetkisi gerekli.'}), 403
+            csrf = session.get('demographics_csrf')
+            supplied_csrf = request.headers.get('X-Demographics-CSRF', '')
+            if not csrf or not supplied_csrf.isascii() or not compare_digest(csrf, supplied_csrf):
+                return jsonify({'error': 'Oturum doğrulanamadı. Sayfayı yenileyin.'}), 403
+            if 'age' in data and (type(data['age']) is not int or not 0 <= data['age'] <= 120):
+                return jsonify({'error': 'Yaş 0 ile 120 arasında tam sayı olmalı.'}), 400
+            if 'sex' in data and (not isinstance(data['sex'], str) or data['sex'] not in VALID_SEX):
+                return jsonify({'error': 'Cinsiyet seçimi geçersiz.'}), 400
+            original = data.get('previous_demographics')
+            if not isinstance(original, dict):
+                return jsonify({'error': 'İlk değerler eksik. Sayfayı yenileyin.'}), 400
+            patient = db.session.execute(
+                db.select(Patient).where(Patient.id == patient_id).with_for_update()
+                .execution_options(populate_existing=True)
+            ).scalar_one()
+            if original.get('age') != patient.age or original.get('sex') != patient.sex:
+                return jsonify({'error': 'Yaş veya cinsiyet başka bir oturumda değişti. Sayfayı yenileyin.'}), 409
+
         allowed_fields = {'age', 'sex', 'side', 'nail_brand', 'outcome', 'outcome_notes'}
         cleaned, error = _parse_patient_payload(
             {k: v for k, v in data.items() if k in allowed_fields},
