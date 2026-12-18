@@ -7,7 +7,8 @@ from datetime import datetime
 from secrets import compare_digest, token_urlsafe
 from pathlib import Path
 from flask import Blueprint, request, jsonify, session
-from models import db, Patient
+from models import db, Patient, ApMorphometry, PostopAnalysis
+from sqlalchemy import func, select
 
 UPLOAD_DIR = Path(__file__).parent.parent / 'static' / 'uploads'
 VALID_SEX = {'M', 'F'}
@@ -215,7 +216,23 @@ def get_patient(patient_id):
         
         data = patient.to_dict(detailed=True)
         data['preop_analysis'] = patient.preop_analysis.to_dict() if patient.preop_analysis else None
-        data['postop_analyses'] = [p.to_dict() for p in patient.postop_analyses.all()]
+        analyses = patient.postop_analyses.order_by(None).order_by(PostopAnalysis.id).all()
+        data['postop_analyses'] = [p.to_dict() for p in analyses]
+        ap_ids = [a.id for a in analyses if a.view_type == 'AP']
+        if ap_ids:
+            from routes.ap_morphometry import METHOD
+            newest_ids = (select(func.max(ApMorphometry.id))
+                .where(ApMorphometry.analysis_id.in_(ap_ids), ApMorphometry.method_version == METHOD,
+                       ApMorphometry.femoral_offset_mm.is_not(None),
+                       ApMorphometry.femoral_neck_length_mm.is_not(None))
+                .group_by(ApMorphometry.analysis_id))
+            summaries = {r.analysis_id: {
+                'femoral_offset_mm': r.femoral_offset_mm,
+                'femoral_neck_length_mm': r.femoral_neck_length_mm,
+            } for r in ApMorphometry.query.filter(ApMorphometry.id.in_(newest_ids))}
+            for a in data['postop_analyses']:
+                if a['id'] in summaries:
+                    a['ap_morphometry'] = summaries[a['id']]
         
         result = {'success': True, 'patient': data}
         if session.get('role') == 'admin':

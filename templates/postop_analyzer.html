@@ -275,6 +275,12 @@
   </div>
 </div>
 
+{% if ap %}
+  <div class="card" style="margin-top:14px;padding:12px;text-align:center">
+    <button id="complete-ap" type="button" class="btn btn-success" onclick="completeAp()" disabled>✓ Tamam, Hasta Detayına Dön</button>
+    <p id="complete-ap-status" role="status" style="margin-top:6px;font-size:13px">Baş ve şaft noktalarını kontrol edin. Tamam, kalibre ofset ve boyun uzunluğunu bu AP grafisine kaydeder.</p>
+  </div>
+{% endif %}
   <!-- Vaka navigasyonu (postop analyzer) -->
   <div class="card" style="margin-top:14px" id="postopNavCard">
     <div id="postopNavContainer">
@@ -293,6 +299,10 @@ const PATIENT_ID = {{ patient_id }};
 const VIEW_TYPE = "{{ view_type }}";
 {% if view_type == 'AP' %}
 const AP_REVIEWED_SCALE = {{ (ap.latest.calibration if ap and ap.latest else none)|tojson }};
+const AP_SAVE = {{ (dict(endpoint=url_for('ap_morphometry.measure', analysis_id=analysis_id),
+    csrf=ap.csrf, side=(ap.latest.side if ap.latest else ap.analysis.patient.side),
+    timepoint=(ap.latest.timepoint if ap.latest else 'unknown'),
+    day=(ap.latest.postoperative_day if ap.latest else none)) if ap else none)|tojson }};
 {% endif %}
 
 // =============== STATE ===============
@@ -464,6 +474,8 @@ async function init() {
       showRisk();
       showDicom();
       updateModeContent();
+      const apButton = document.getElementById('complete-ap');
+      if (apButton) apButton.disabled = false;
     };
     img.onerror = () => {
       document.getElementById('canvasOverlay').textContent = 'Goruntu yuklenemedi';
@@ -1188,15 +1200,19 @@ function resetApex() {
 
 
 // =============== RECALCULATE ===============
-async function recalculate() {
-  try {
-    const body = {
-      keypoints: state.keypoints,
+let recalculations = Promise.resolve();
+function recalculate() {
+  const body = {
+      keypoints: Object.fromEntries(Object.entries(state.keypoints).map(([key,p])=>[key,Array.isArray(p)?p.slice():p])),
       pixel_spacing_mm: state.pixelSpacing,
       d_true_mm: state.dTrueMm,
-      manual_apex: state.manualApex,
-    };
-    
+      manual_apex: state.manualApex?.slice() ?? null,
+  };
+  recalculations = recalculations.then(() => recalculateRequest(body));
+  return recalculations;
+}
+async function recalculateRequest(body) {
+  try {
     const res = await fetch(`/api/postop/${ANALYSIS_ID}/recalculate`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -1367,7 +1383,7 @@ async function loadPostopNeighbors() {
     
     // Onayla butonu: kayit zaten otomatik yapildi (her keypoint surukleyince),
     // bu buton sadece "tamamladim, sonrakine gec" anlamina geliyor.
-    const confirmBtn = next
+    const confirmBtn = document.getElementById('complete-ap') ? '' : next
       ? `<button class="btn btn-success" style="min-width:220px;font-size:14px" onclick="confirmAndGoNext()">✓ Tamam, Sonraki Vakaya Gec</button>`
       : `<button class="btn btn-success" style="min-width:220px;font-size:14px" onclick="window.location='/patient/${PATIENT_ID}'">✓ Tamam, Hasta Detayina Don</button>`;
     
@@ -1411,6 +1427,61 @@ function confirmAndGoNext() {
     })
     .catch(() => window.location = `/patient/${PATIENT_ID}`);
 }
+
+{% if ap %}
+let apSaveBusy = false;
+let apPreview = null;
+async function completeAp() {
+  if (apSaveBusy || !state.image) return;
+  const button = document.getElementById('complete-ap');
+  const status = document.getElementById('complete-ap-status');
+  const grid = document.querySelector('.analyzer-grid');
+  const ref = state.apManualReference;
+  const calibration = ref ? {method:'two_point',verified:true,a:ref.a,b:ref.b,reference_mm:ref.mm}
+    : AP_REVIEWED_SCALE?.verified === true ? AP_REVIEWED_SCALE : null;
+  if (!calibration) {
+    status.textContent = 'Ölçüleri kaydetmek için mevcut Kalibrasyon modunda iki nokta seçip Uygula’ya basın.';
+    return;
+  }
+  const payload = {
+    width:state.image.naturalWidth,height:state.image.naturalHeight,
+    side:AP_SAVE.side,timepoint:AP_SAVE.timepoint,day:AP_SAVE.day,confirmed:true,
+    points:Object.fromEntries(['head_center','neck_distal','shaft_proximal','shaft_distal'].map(k=>[k,state.keypoints[k]])),
+    calibration
+  };
+  const snapshot = JSON.stringify(payload);
+  async function send(action, receipt) {
+    const response = await fetch(AP_SAVE.endpoint, {
+      method:'POST',headers:{'Content-Type':'application/json','X-AP-CSRF':AP_SAVE.csrf},
+      body:JSON.stringify({...JSON.parse(snapshot),action,receipt})
+    });
+    const result = await response.json().catch(()=>({}));
+    if (!response.ok) {
+      if (action==='save' && response.status===400) apPreview=null;
+      throw new Error(result.error || 'Ölçüm kaydedilemedi. Oturumunuzu kontrol edip tekrar deneyin.');
+    }
+    return result;
+  }
+  apSaveBusy=true;button.disabled=true;grid.inert=true;
+  let saved=false;
+  status.textContent='AP ölçüleri kaydediliyor…';
+  try {
+    await recalculations;
+    if (apPreview?.snapshot!==snapshot) {
+      const result = await send('preview');
+      if (!result.receipt || !Number.isFinite(result.femoral_offset_mm) || !Number.isFinite(result.femoral_neck_length_mm))
+        throw new Error('Kalibrasyon veya ölçüm doğrulanamadı.');
+      apPreview={snapshot,receipt:result.receipt};
+    }
+    const result=await send('save',apPreview.receipt);
+    if (!result.revision_id) throw new Error('Kayıt doğrulanamadı. Tekrar deneyin.');
+    saved=true;
+    status.textContent='AP ölçüleri kaydedildi.';
+    window.location.assign('/patient/'+PATIENT_ID+'#postop-ap');
+  } catch(e) { status.textContent=e.message; }
+  finally { if(!saved) {apSaveBusy=false;button.disabled=false;grid.inert=false;} }
+}
+{% endif %}
 
 // Start
 init();

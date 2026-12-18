@@ -123,6 +123,7 @@ async function loadPatient() {
     patientData = data.patient;
     demographicsCsrf = data.demographics_csrf || null;
     renderPatient();
+    if (location.hash === '#postop-ap') document.getElementById('postop-ap')?.scrollIntoView({block:'start'});
     loadCombined();
     loadNeighbors();
   } catch (e) {
@@ -205,7 +206,7 @@ function renderPatient() {
       <!-- 2. POSTOP AP -->
       <div class="card section-card">
         <h3>2. Postop AP Grafi (Erken)</h3>
-        ${renderPostopSlot('AP', apAnalysis)}
+        <div id="postop-ap">${renderPostopSlot('AP', apAnalysis)}</div>
       </div>
       
       <!-- 3. POSTOP LAT -->
@@ -415,6 +416,8 @@ function renderPostopSlot(viewType, analysis) {
   }
   
   const tadValue = viewType === 'AP' ? analysis.tad_ap_mm : analysis.tad_lat_mm;
+  const m = viewType === 'AP' ? analysis.ap_morphometry : null;
+  const mm = v => Number.isFinite(v) ? v.toFixed(1) + ' mm' : '–';
   
   return `
     <div class="upload-zone has-image">
@@ -437,6 +440,10 @@ function renderPostopSlot(viewType, analysis) {
         <div class="label">Parker S-I</div>
         <div class="value">${analysis.parker_ap_ratio || '-'}</div>
       </div>
+      ${viewType === 'AP' ? `
+        <div class="metric-mini"><div class="label">Femoral ofset</div><div id="ap-saved-offset" class="value">${mm(m?.femoral_offset_mm)}</div></div>
+        <div class="metric-mini"><div class="label">Femur boyun uzunluğu</div><div id="ap-saved-neck" class="value">${mm(m?.femoral_neck_length_mm)}</div></div>
+      ` : ''}
     </div>
     ${analysis.risk_category ? `
       <div style="margin-top:10px;text-align:center">
