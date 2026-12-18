@@ -151,7 +151,7 @@ def measure(analysis_id):
     if analysis.view_type != "AP" or not analysis.display_url:
         abort(422)
     if request.method == "GET":
-        return redirect(url_for("postop_analyzer", analysis_id=analysis_id, _anchor="ap-anatomy"))
+        return redirect(url_for("postop_analyzer", analysis_id=analysis_id))
     csrf = session.get("ap_morphometry_csrf")
     sent = request.headers.get("X-AP-CSRF", "")
     if not csrf or not compare_digest(csrf.encode(), sent.encode()):

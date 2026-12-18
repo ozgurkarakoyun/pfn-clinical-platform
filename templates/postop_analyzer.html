@@ -238,7 +238,6 @@
           <button class="mode-btn active" data-mode="keypoint">📍 Keypoint</button>
           <button class="mode-btn" data-mode="pan">🤚 Pan</button>
           <button class="mode-btn" data-mode="calibration">📏 Kalibrasyon</button>
-          {% if ap %}<button class="mode-btn" type="button" data-mode="ap-anatomy">Ofset / Boyun</button>{% endif %}
         </div>
         <div class="zoom-controls">
           <button class="zoom-btn" onclick="changeZoom(-0.2)" title="Zoom out">−</button>
@@ -266,18 +265,8 @@
     <div class="panel-card" id="resultsCard" style="display:none">
       <h4>Hesaplama Sonuclari</h4>
       <div id="resultsBody"></div>
-      {% if ap %}
-      <div class="metric-row"><span class="label">Femoral ofset</span><strong class="value" id="ap-offset-summary">–</strong></div>
-      <div class="metric-row"><span class="label">Femur boyun uzunluğu</span><strong class="value" id="ap-length-summary">–</strong></div>
-      <p class="helper-text" id="ap-summary-method" role="status">Ölçüm için doğrulanmış kalibrasyon gerekir.</p>
-      {% endif %}
     </div>
     
-    {% if ap %}
-      {% with analysis=ap.analysis, csrf=ap.csrf, history=ap.history, latest=ap.latest %}
-        {% include "ap_morphometry.html" %}
-      {% endwith %}
-    {% endif %}
     <!-- Risk -->
     <div class="panel-card" id="riskCard" style="display:none">
       <h4>Risk Degerlendirmesi</h4>
@@ -295,10 +284,16 @@
 {% endblock %}
 
 {% block scripts %}
+{% if view_type == 'AP' %}
+<script src="{{ url_for('static', filename='ap_morphometry.js', v='overlay-v1') }}"></script>
+{% endif %}
 <script>
 const ANALYSIS_ID = {{ analysis_id }};
 const PATIENT_ID = {{ patient_id }};
 const VIEW_TYPE = "{{ view_type }}";
+{% if view_type == 'AP' %}
+const AP_REVIEWED_SCALE = {{ (ap.latest.calibration if ap and ap.latest else none)|tojson }};
+{% endif %}
 
 // =============== STATE ===============
 const state = {
@@ -469,7 +464,6 @@ async function init() {
       showRisk();
       showDicom();
       updateModeContent();
-      window.postopAp?.refresh();
     };
     img.onerror = () => {
       document.getElementById('canvasOverlay').textContent = 'Goruntu yuklenemedi';
@@ -747,7 +741,13 @@ function drawCanvas() {
     }
   }
   
-  window.postopAp?.draw(ctx, scale, zoom);
+  if (VIEW_TYPE === 'AP') {
+    const c = AP_REVIEWED_SCALE;
+    const manual = state.apManualReference ? state.pixelSpacing : null;
+    const patientPlane = manual ? [manual, manual] : c?.verified === true
+      ? [c.spacing_x, c.spacing_y] : null;
+    window.postopAp?.draw(ctx, state.keypoints, state.imageWidth, state.imageHeight, scale, zoom, patientPlane);
+  }
   ctx.restore();
   
   // Overlay text
@@ -801,7 +801,6 @@ function setupEventListeners() {
       btn.classList.add('active');
       state.mode = btn.dataset.mode;
       updateModeContent();
-      window.postopAp?.refresh();
       drawCanvas();
       updateCursor();
     });
@@ -820,7 +819,7 @@ function setupEventListeners() {
 function updateCursor() {
   if (!state.canvas) return;
   if (state.mode === 'pan') state.canvas.style.cursor = 'grab';
-  else if (['calibration','ap-anatomy'].includes(state.mode)) state.canvas.style.cursor = 'crosshair';
+  else if (state.mode === 'calibration') state.canvas.style.cursor = 'crosshair';
   else state.canvas.style.cursor = 'default';
 }
 
@@ -845,10 +844,6 @@ function handleMouseDown(e) {
   
   const [x, y] = getCanvasCoords(e);
   
-  if (state.mode === 'ap-anatomy') {
-    if (e.button === 0) window.postopAp?.place(x, y);
-    return;
-  }
   if (state.mode === 'keypoint') {
     // APEX uzerine tiklandi mi?
     if (state.lastApex) {
@@ -925,7 +920,6 @@ function handleMouseMove(e) {
   if (state.mode === 'keypoint' && state.dragging && state.selectedKp) {
     const [x, y] = getCanvasCoords(e);
     state.keypoints[state.selectedKp] = [x, y];
-    window.postopAp?.landmarkChanged(state.selectedKp);
     drawCanvas();
     return;
   }
@@ -1084,12 +1078,6 @@ function updateModeContent() {
   const title = document.getElementById('modeTitle');
   const content = document.getElementById('modeContent');
   
-  if (state.mode === 'ap-anatomy') {
-    title.textContent = 'Mod: Ofset / Boyun';
-    content.textContent = 'Noktaları ve referansı aynı grafi üzerinde seçin.';
-    return;
-  }
-
   if (state.mode === 'keypoint') {
     title.textContent = 'Mod: Keypoint Duzenleme';
     content.innerHTML = `
@@ -1179,6 +1167,7 @@ function applyCalibration() {
     if (dTrue > 0) state.dTrueMm = dTrue;
   }
   
+  drawCanvas();
   recalculate();
 }
 
